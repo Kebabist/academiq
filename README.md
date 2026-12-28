@@ -1,163 +1,210 @@
 # Academiq
 
-**A self-hosted professor outreach, applications, scholarships, and academic discovery workspace for prospective CS grad students.**
+Local-first workspace for graduate and PhD outreach, academic discovery, scholarship funding, internships, and application deadlines.
 
-Academiq is the product name. The Python package is `academiq`, the CLI command is `academiq`, and the default SQLite database file is `academiq.sqlite`.
+[![CI](https://github.com/Kebabist/academiq/actions/workflows/ci.yml/badge.svg)](https://github.com/Kebabist/academiq/actions/workflows/ci.yml)
+[![Tailwind CSS](https://github.com/Kebabist/academiq/actions/workflows/tailwind.yml/badge.svg)](https://github.com/Kebabist/academiq/actions/workflows/tailwind.yml)
+![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)
+![SQLite WAL](https://img.shields.io/badge/storage-SQLite%20WAL-003B57?logo=sqlite&logoColor=white)
+[![Ruff](https://img.shields.io/badge/lint-ruff-261230?logo=ruff&logoColor=white)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-144e48.svg)](LICENSE)
+![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-144e48)
 
-Import the CS faculty landscape, discover new programmes, professors, scholarships, and internships from public academic APIs, score fit against *your* research interests with an AI agent you control, track every email you send, and let Gmail reply-classification surface the responses that matter — all in a fast local dashboard. Your database stays on your machine. Network calls happen only when you run them: AI/scoring providers you configure, DBLP, Gmail (read-only + compose OAuth), and the academic discovery connectors you enable, which send their public lookup queries to `api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, and `euraxess.ec.europa.eu` (plus any official university URLs you configure).
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Features](#features) · [CLI reference](#cli-reference) · [Configuration](#configuration) · [Release notes](#release-notes) · [Documentation](#documentation) · [Credits](#credits-and-upstream)
 
-![Mission Control](docs/screenshots/home.png)
+![Academiq Overview dashboard showing synthetic demo data in UTC](docs/screenshots/home.png)
 
-## Why
+Academiq keeps your entire graduate application pipeline in one SQLite file on your computer. It imports faculty lists from CSRankings, collects candidate professors, programmes, scholarships, and internships from public academic APIs into a review queue, stores evidence-backed fit scores, drafts outreach emails in Gmail without sending them automatically, and tracks deadlines and replies in a server-rendered dashboard.
 
-Applying to CS grad programs means tracking dozens (often hundreds) of professors, programmes, scholarships, internships, and deadlines. Spreadsheets collapse fast. Academiq is a single local pipeline:
+Your database stays local. Network requests run only when you invoke them: CSRankings import, DBLP publication lookups, Gmail OAuth (optional), and the discovery connectors you enable (`api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, `euraxess.ec.europa.eu`, plus any official university URLs you configure).
 
-1. **Import** ~10k active CS faculty from [CSRankings](https://csrankings.org) (name, university, country, homepage, Scholar, ORCID) — filtered to whatever countries you care about.
-2. **Discover** additional professors, institutions, scholarships, and internships through the Academic Intelligence / Discovery Center, with provenance and human review before anything enters your main tables.
-3. **Score** the backlog with an AI coding agent (Claude Code, Codex, ...) driven by a prompt pack this repo ships: the agent fetches each professor's DBLP publication digest, judges research fit against your profile, and writes **evidence-backed** judgments into SQLite. Nothing is invented — every claim quotes a real fetched source.
-4. **Outreach**: one-click paper-fetching and email-drafting per professor (drafts land in your Gmail Drafts folder — nothing is ever sent automatically).
-5. **Track replies & funding**: a Gmail scanner classifies incoming replies (interested / no-funding / template / rejected / ...) with confidence levels and queues them for **your confirmation**, while dedicated views track applications, scholarships, internships, and deadlines.
+Academiq is the product name: the Python package is `academiq`, the CLI command is `academiq`, and the default SQLite database is `academiq.sqlite`.
 
-## What Academiq adds over original profdash
+## Quick start
 
-Academiq grew out of the original `profdash` v0.2.0 tracker and adds:
+Requires Python 3.11 or 3.12.
 
-- **Scholarships & funding tracker** — structured scholarship records with funding components (tuition vs. stipend semantics), required document checklists separated from completion state, timezone-aware deadlines, professor-scholarship links, and CSV/JSON/XLSX import & export.
-- **Internships tracker** — dedicated tracking for research internships, eligibility, compensation, deadlines, and application status.
-- **Academic Intelligence / Discovery Center** — multi-source collectors for OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS, and official university pages, with identity matching, provenance tracking, a human-in-the-loop review queue (including bulk approve/reject/defer), configurable research topics in `profile.toml [discovery]`, an in-app digest banner, and scheduler setup instructions (`academiq discovery scheduler`).
-- **Research workspace shell & responsive UI** — redesigned desktop sidebar, collapsible mobile navigation, global search, accessible form labels, light/dark theme toggle, and locally compiled Tailwind CSS (no CDN warning) with CI drift checking.
-- **Hardened backups, restore & security** — consistent SQLite backup snapshots, `academiq restore`, optional GPG symmetric encryption (`ACADEMIQ_BACKUP_PASSPHRASE`) with stdin passphrase handling, plaintext kept out of the destination directory, stale temp-directory cleanup, and origin/localhost guard hardening across routes and workers.
-- **Expanded verification & CI** — automated Python 3.11 & 3.12 test suites, real-browser Chromium discovery tests (`tests/test_browser_discovery.py`), audit-remediation regression tests (`tests/test_remediation.py`), live provider smoke tests (`ACADEMIQ_LIVE_SMOKE=1`), pinned Ruff linting, and Tailwind CSS reproducibility checks.
-- **Unified `academiq` naming** — package (`academiq`), CLI (`academiq`), default SQLite database (`data/academiq.sqlite`), environment variables (`ACADEMIQ_*`), config/cache paths (`~/.config/academiq`, `~/.cache/academiq`), and backup filenames (`academiq-*.sqlite.gz`).
+```bash
+git clone https://github.com/Kebabist/academiq.git
+cd academiq
+python -m pip install -e .
+
+mkdir my-outreach && cd my-outreach
+academiq init --demo
+academiq serve
+```
+
+Open `http://127.0.0.1:8000` to explore the workspace with synthetic demo data (`Ada Lovelace`, `Alan Turing`, and fictional universities).
+
+When you are ready to work with real data, create a separate folder and import faculty filtered by country or region:
+
+```bash
+academiq init
+academiq import csrankings --country Germany --country Switzerland
+# Or filter by region:
+academiq import csrankings --region europe
+```
+
+Edit `profile.toml` in your workspace directory to set your display timezone, research interests, venue tiers, and discovery topics, then follow [docs/scoring.md](docs/scoring.md) for the scoring workflow.
 
 ## Screenshots
 
-| | |
+All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
+
+| Professors | Professor detail |
 |---|---|
-| ![Professors table](docs/screenshots/professors.png) | ![Professor detail](docs/screenshots/professor_detail.png) |
-| **Filterable, sortable table with bulk actions** | **Scores, evidence, papers, drafts per professor** |
+| ![Filterable professors table](docs/screenshots/professors.png) | ![Professor detail with evidence, papers, and status history](docs/screenshots/professor_detail.png) |
+| **Shortlist** | **Deadlines** |
+| ![High-fit uncontacted shortlist](docs/screenshots/shortlist.png) | ![Upcoming program and scholarship deadlines](docs/screenshots/deadlines.png) |
+| **Universities** | **Overview** |
+| ![Institutions grouped with outreach progress](docs/screenshots/universities.png) | ![Overview with follow-ups and upcoming dates](docs/screenshots/home.png) |
 
-## Quickstart
+## Features
 
-```bash
-pip install academiq            # or: pipx install academiq
+- **Faculty import and scoring:** pull CS faculty from CSRankings with country and region filters, generate DBLP publication digests with `academiq digest`, and store validated scoring judgments that require sourced evidence quotes via `academiq apply`.
+- **Academic Intelligence / Discovery Center:** collect candidate professors, institutions, scholarships, and internships from OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS, and configured official pages. Candidates enter a staging queue with identity matching, provenance, degree-track classification (`masters`, `phd`, `both`), and bulk review actions before entering main tables.
+- **Scholarships and funding tracker:** track tuition-only vs. stipend funding components, separate required documents from completion status, manage timezone-aware deadlines, link supervisors, and import or export CSV, JSON, XLSX, and Markdown snapshots.
+- **Internships and applications:** manage research internships, application stages, university tier boards, world map country views, hidden-country filters, and overdue follow-ups.
+- **Human-in-the-loop outreach:** queue paper fetches and email drafts per professor. Drafts save to Gmail Drafts and nothing sends automatically. Optional Gmail scanning classifies incoming replies and queues suggestions for manual confirmation.
+- **Local-first workspace UI:** FastAPI, Jinja2, HTMX, Alpine.js, and locally compiled Tailwind CSS (no CDN build warnings), with desktop sidebar navigation, collapsible mobile menu, global search, and a light/dark theme toggle.
+- **Configurable display timezone:** all dashboard timestamps read `timezone` from `profile.toml` and fall back to `UTC` if missing, blank, malformed, or invalid.
+- **Encrypted backups and safe migrations:** consistent SQLite backup API snapshots, `academiq restore` with integrity checks and pre-restore safety copies, optional GPG symmetric encryption (`ACADEMIQ_BACKUP_PASSPHRASE`), and additive schema migrations with automatic pre-migration backups.
 
-mkdir my-outreach && cd my-outreach
-academiq init --demo                # database + starter profile + sample data
-academiq serve                      # → http://localhost:8000
-```
+## CLI reference
 
-Explore the demo, then get real data:
-
-```bash
-academiq import csrankings --country Germany --country Switzerland
-# or everything: academiq import csrankings        (≈30k rows, cached locally)
-```
-
-Then edit `profile.toml` (your name, bio, research interests, timezone, venue tiers, discovery topics) and start scoring — see [docs/scoring.md](docs/scoring.md).
-
-## What's in the box
-
-| Command | What it does |
+| Command | Purpose |
 |---|---|
-| `academiq init [--demo]` | Create `./data/academiq.sqlite` + `profile.toml` in this directory |
-| `academiq import csrankings` | Pull faculty from CSRankings (GitHub), map affiliations → countries |
-| `academiq serve` | Run the dashboard (FastAPI + HTMX, no build step) |
-| `academiq digest <ids...>` | Fetch DBLP publication digests for scoring |
-| `academiq apply judgment.json` | Apply one AI/human scoring judgment (validated, evidence-required) |
-| `academiq worker tasks` | Process the paper-fetch / email-draft queue |
-| `academiq worker gmail-scan` | Scan Gmail replies → confirmation queue |
-| `academiq setup-gmail` | One-time OAuth flow for the Gmail features |
-| `academiq discovery ...` | Run, review, check status, and schedule Academic Intelligence collectors |
-| `academiq scholarships ...` | Import or export scholarships & funding data |
-| `academiq audit` / `academiq backup` / `academiq restore` / `academiq build-css` | Data-quality report / consistent snapshot backups / restore a backup / rebuild Tailwind CSS |
+| `academiq init [--demo] [--force]` | Create `./data/academiq.sqlite` and starter `profile.toml` |
+| `academiq demo [--reset]` | Seed or wipe synthetic demo data |
+| `academiq import csrankings [--country ...] [--region ...] [--limit N] [--refresh]` | Import CS faculty from CSRankings and cache locally |
+| `academiq serve [--host 127.0.0.1] [--port 8000] [--no-open]` | Start the local dashboard |
+| `academiq digest <ids...> [--out DIR]` | Fetch DBLP publication digests for scoring |
+| `academiq apply <judgment.json>` | Validate and save an evidence-backed scoring judgment |
+| `academiq worker tasks [--batch-size N] [--status]` | Process queued paper-fetch and draft-email tasks |
+| `academiq worker gmail-scan [--dry-run]` | Classify Gmail replies into the confirmation queue |
+| `academiq setup-gmail [--client-secret FILE]` | Run one-time Gmail OAuth setup |
+| `academiq discovery run [--source ID] [--track masters\|phd\|both] [--due] [--limit N]` | Collect discovery candidates into the staging queue |
+| `academiq discovery status` / `sources` | Show collector health, schedules, and run history |
+| `academiq discovery review [--status ...] [--track ...] [--candidate ID] [--action ...]` | Inspect or resolve queued candidates |
+| `academiq discovery schedule` / `scheduler` | Run due collectors or print/install OS scheduler commands |
+| `academiq scholarships import` / `export` | Import research files idempotently or export CSV/JSON/XLSX/Markdown |
+| `academiq audit` | Run a read-only database quality report |
+| `academiq migrate [--no-backup]` | Apply pending additive database migrations |
+| `academiq backup [--dest DIR] [--keep N] [--encrypt]` | Create a gzipped (optionally GPG-encrypted) SQLite snapshot |
+| `academiq restore <backup> [--force]` | Verify and restore a gzipped or `.gpg` backup |
+| `academiq build-css` | Rebuild committed Tailwind CSS via `scripts/build_tailwind.sh` |
 
-## The dashboard
+Most database commands also accept `--db <path>` or read `ACADEMIQ_DB_PATH`.
 
-- **Mission control** — stats, pending confirmations, overdue follow-ups, deadlines
-- **Professors** — sortable/filterable table, bulk status updates, stage tracking (`triaged` → `deep_reviewed`)
-- **Professor detail** — scores with evidence quotes, fetched papers, email drafts, status history
-- **Universities / Deadlines / Positions** — program intel grouped the way you decide
-- **Scholarships / Internships / Scholarship links** — funding, requirements, documents, and linked supervisors
-- **Discovery Center** — source health, run history, and human review queue for new candidates
-- **Follow-ups** — contacted-but-silent past your threshold (default 21 days)
-- **Confirmations** — human-in-the-loop queue for Gmail-detected replies
-- **Activity** — full feed of background worker runs
+## Configuration
 
-The dashboard uses the Research workspace shell: a sidebar on desktop, a collapsible navigation menu on phone, a global search box, and a light/dark theme toggle.
-
-Dark mode by default. Server-rendered Jinja2 + HTMX + Alpine.js + Tailwind (compiled CSS committed; rebuild with `scripts/build_tailwind.sh`). Single SQLite file, WAL mode.
-
-## Configuration: `profile.toml`
-
-Everything personal lives here — never in code:
+Personal settings live in `profile.toml`, never in source code. Copy and edit the starter file created by `academiq init` (full template in [academiq/profiles/example.toml](academiq/profiles/example.toml)):
 
 ```toml
-timezone = "Europe/Berlin"
+timezone = "UTC"            # e.g. "America/New_York", "Europe/Berlin", "Asia/Tokyo"
 
 [identity]
-name = "Jane Smith"
-bio = "I am a CS masters student at ... with research interests in ..."
-interests_short = "verification and formal methods"
-signature = "Jane Smith | MSc CS, Some University"
+name = ""
+email = ""
+bio = ""
+interests_short = ""
+signature = ""
 
-[self_filter]                  # so the Gmail backfill ignores your own mail
-domains = ["myuni.edu"]
-name_tokens = ["jsmith42"]
-skip_subject_patterns = ['homework|exam|tuition']
+[self_filter]
+domains = []
+name_tokens = []
+skip_subject_patterns = []
 
-[venues]                       # paper relevance + scoring digests
-preset = "theory"              # built-in; or point at your own .toml
-strong = []                    # extra venues beyond the preset
+[gmail]
+token_path = ""             # default: ~/.config/academiq/google_token.json
+
+[venues]
+preset = "theory"           # built-in preset or path to your own .toml file
+strong = []
+moderate = []
+lower = []
 
 [outreach]
 follow_up_days = 21
 min_score_shortlist = 7
 
 [discovery]
-topics = ["formal verification", "machine learning"]
+topics = []
+tracks = ["masters", "phd"]
+target_countries = []
+contact_email = ""          # optional polite-pool address for OpenAlex/Crossref
 ```
 
-## Scoring with an AI agent
+Environment variables:
 
-The scoring pass is deliberately tool-agnostic. You (or your coding agent) run:
+| Variable | Purpose |
+|---|---|
+| `ACADEMIQ_DB_PATH` | Override the active SQLite database path |
+| `ACADEMIQ_PROFILE` | Override the `profile.toml` path |
+| `ACADEMIQ_BACKUP_PASSPHRASE` | Passphrase for `academiq backup --encrypt` and `.gpg` restores (passed via stdin, not argv) |
+| `ACADEMIQ_BROWSER_PATH` | Explicit Chrome or Chromium executable path for browser tests |
+| `ACADEMIQ_LIVE_SMOKE` | Set to `1` to opt in to live provider smoke tests |
+
+## Security and privacy model
+
+- **Localhost-only by default:** `academiq serve` binds to `127.0.0.1`, and the app enforces both a localhost guard and a same-origin guard for state-changing requests.
+- **No built-in authentication:** do not expose the dashboard directly to the public internet. Put it behind an authenticated tunnel or reverse proxy if remote access is needed.
+- **Least-privilege Gmail OAuth:** requests `gmail.readonly` and `gmail.compose` only. Reply classifications always stop at a human confirmation queue before changing professor statuses.
+- **Encrypted backups:** `academiq backup --encrypt` writes intermediate plaintext only inside a locked private temp directory, invokes GPG with `--passphrase-fd 0`, cleans up temporary files in `finally`, and removes partial ciphertext on failure.
+- **Repository hygiene:** `.gitignore` excludes `data/`, `profile.toml`, `*.sqlite*`, `*.gpg`, `.env*`, `*token*`, `.config/`, `backups/`, and `exports/`.
+
+## Development and testing
 
 ```bash
-academiq digest <professor-id>          # → compact publication digest
-# ...agent judges fit against your profile...
-academiq apply judgment.json            # validated write, ≥2 sourced evidence rows required
+python -m unittest discover -s tests -v
+ruff check .
+python -m compileall -q academiq tests
+bash scripts/build_tailwind.sh
 ```
 
-[docs/scoring.md](docs/scoring.md) contains a ready-to-paste prompt pack for Claude Code / Codex / any agent, including the calibration guidance and the safety rules (never invent papers, never score without evidence, unreachable source ⇒ leave unscored).
+CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff linting, and Tailwind CSS reproducibility verification. See [docs/testing.md](docs/testing.md) for browser test setup.
 
-## Gmail integration (optional)
+## Release notes
 
-```bash
-pip install academiq[gmail]
-academiq setup-gmail --client-secret ~/client_secret.json
-academiq worker gmail-scan --dry-run
-```
+### v0.2.0 (2026-12-28): Initial public release
 
-Uses read-only + compose scopes. The scanner **suggests** reply classifications into a confirmation queue; you approve or reject each one in the dashboard. Full setup: [docs/gmail.md](docs/gmail.md).
+First clean public release of Academiq, built on the `sahroush/profdash` v0.2.0 foundation with unified `academiq` naming (`academiq` package, `academiq` CLI, `academiq.sqlite` default DB, `ACADEMIQ_*` environment variables, and `~/.config/academiq` / `~/.cache/academiq` paths).
 
-## Self-hosting
+**Added**
+- Academic Intelligence / Discovery Center with OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS, and official university page connectors, separate `masters` and `phd` degree-track handling, identity matching, provenance tracking, bulk review queue, and OS scheduler helpers.
+- Structured scholarships and funding tracker (tuition vs. stipend components, document requirement vs. completion tracking, timezone-aware deadlines, supervisor links, and idempotent CSV/JSON/XLSX/Markdown import and export).
+- Dedicated research internships tracker, university tier board, world map country views, and global search.
+- Read-only database preflight diagnostic (`scripts/db_preflight.py`) with missing canonical column detection and legacy extension reporting.
+- Real-browser Chromium regression suite (`tests/test_browser_discovery.py`), privacy regression suite (`tests/test_privacy_remediation.py`), and pinned Ruff plus Tailwind reproducibility CI checks.
 
-The server binds to `127.0.0.1` by default. For LAN access, systemd units and cron schedules, see [docs/self-hosting.md](docs/self-hosting.md). **Note: the dashboard has no authentication** — it's designed for localhost/personal LAN use; don't expose it to the internet.
+**Security and privacy**
+- Centralized, thread-safe display timezone handling backed by `profile.toml`, defaulting and falling back safely to `UTC`.
+- Neutralized hardcoded nationality-specific UI labels while preserving underlying eligibility enum keys and dataset import logic.
+- Hardened SQLite backups and restores with atomic replacement, integrity checks, pre-restore safety copies, optional GPG symmetric encryption, and stale temp-directory cleanup.
+- Same-origin POST guard and localhost-only request guard in the dashboard, plus bounded HTTP decompression, SSRF protections, and strict URL sanitization across connectors and templates.
+- Removed unreferenced legacy standalone Gmail scripts from the public release snapshot, redacted local filesystem paths in audit artifacts, and regenerated all six documentation screenshots from synthetic demo data in `UTC (+00:00)`.
 
-## Testing
+**Verified at release**
+- Python 3.11 and Python 3.12 test suites: 297 tests discovered, 284 passed, 13 skipped (11 opt-in live tests and 2 Windows symlink OS-policy tests), 0 failures, 0 errors.
+- Ruff linting and Tailwind CSS reproducibility passed locally and in GitHub Actions CI.
+- Gitleaks v8.30.1 reported 0 leaks across both repository history and tracked files.
 
-Run `python -m unittest discover -s tests -v`, `ruff check .` and `python -m compileall -q academiq tests`. Browser tests need Chrome or Chromium; see [docs/testing.md](docs/testing.md) for the browser install step and how CI runs the suite on every commit.
+## Documentation
 
-## Data & provenance
+- [docs/setup.md](docs/setup.md): installation and first workspace setup
+- [docs/scoring.md](docs/scoring.md): DBLP digest generation and AI-assisted scoring prompts
+- [docs/gmail.md](docs/gmail.md): optional Gmail OAuth and reply scanning setup
+- [docs/self-hosting.md](docs/self-hosting.md): persistent systemd/cron operation and security caveats
+- [docs/testing.md](docs/testing.md): running unit, browser, and live smoke tests
 
-- Faculty data: [CSRankings](https://github.com/emeryberger/CSrankings) (MIT license), cached under `~/.cache/academiq/`
-- Publications: [DBLP](https://dblp.org) search API (mirrors + case-form retries built in)
-- Everything else is your SQLite file — back it up with `academiq backup`, restore with `academiq restore`
+## Credits and upstream
 
-## Status
+Academiq is built on and extends [**sahroush/profdash**](https://github.com/sahroush/profdash): *Self-hosted professor outreach tracker for prospective CS grad students: CSRankings import, AI-assisted scoring, Gmail reply scanning, local-first dashboard.*
 
-v0.2 — applications tracker, university tier board, world map with country pages, view-level country filters, Gmail applications labeler, scholarships & internships tracker, Academic Intelligence / Discovery Center, Research workspace shell, and full `academiq` package/CLI rename. Built on the original `profdash` v0.1/v0.2 foundation. Expect rough edges; [issues](../../issues) welcome.
+Data sources:
+- Faculty directory: [CSRankings](https://github.com/emeryberger/CSrankings) (MIT license)
+- Publication metadata: [DBLP](https://dblp.org) ([CC0](https://dblp.org/legal.html) / dblp.org terms)
 
 ## License
 
-MIT — see [LICENSE](LICENSE). CSRankings data is MIT-licensed by its maintainers; DBLP data is licensed under [CC0](https://dblp.org/legal.html) / in accordance with dblp.org terms.
+MIT. See [LICENSE](LICENSE). Upstream copyright and attribution are preserved.
