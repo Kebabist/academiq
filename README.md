@@ -18,6 +18,8 @@ Academiq keeps your entire graduate application pipeline in one SQLite file on y
 
 Your database stays local. Network requests run only when you invoke them: CSRankings import, DBLP publication lookups, Gmail OAuth (optional), and the discovery connectors you enable (`api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, `euraxess.ec.europa.eu`, plus any official university URLs you configure).
 
+Academiq is the product name: the Python package is `academiq`, the CLI command is `academiq`, and the default SQLite database is `academiq.sqlite`.
+
 ## Quick start
 
 Requires Python 3.11 or 3.12.
