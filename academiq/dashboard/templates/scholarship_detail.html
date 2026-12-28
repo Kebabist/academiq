@@ -1,0 +1,392 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header, empty_state, status_badge with context %}
+{% from "_sch_macros.html" import vbadge, sbadge, fbadge, field, area, select, alert with context %}
+
+{% block title %}{{ s.id }} {{ s.name }} - Scholarships{% endblock %}
+
+{% block content %}
+{% set back = "/scholarships" %}
+{{ page_header(s.id ~ " · " ~ s.name, (s.university or "") ~ (" · " ~ s.funding_summary[:140] if s.funding_summary else ""), back_href="/scholarships", back_label="Scholarships") }}
+
+<div class="flex flex-wrap items-center gap-2 mb-4">
+ {{ vbadge(s.verification_status) }}
+ {{ sbadge(s.application_status) }}
+ {{ fbadge(s.funding_level) }}
+ <span class="pd-badge {{ ELIGIBILITY_COLORS.get(s.eligibility_status, 'pd-badge-neutral') }}">{{ ELIGIBILITY_LABELS.get(s.eligibility_status, s.eligibility_status or 'Eligibility: unknown') }}</span>
+ {% if s.archived %}<span class="pd-badge pd-badge-danger">Archived</span>{% endif %}
+ <span class="flex-1"></span>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/archive">
+ <input type="hidden" name="archived" value="{{ '0' if s.archived else '1' }}">
+ <input type="hidden" name="next" value="/scholarships">
+ <button type="submit" class="h-8 px-3 rounded-lg border border-line text-xs hover:border-accent/60">{{ 'Restore scholarship' if s.archived else 'Archive scholarship' }}</button>
+ </form>
+</div>
+
+{{ alert(error, saved) }}
+
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Next deadline</div>
+ <div class="text-sm font-semibold mt-1 tabular-nums">{{ s.next_deadline or '-' }}</div>
+ {% if s.deadlines %}<div class="text-xs text-muted mt-0.5">{{ s.deadlines|length }} deadline(s) stored</div>{% endif %}
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Documents</div>
+ <div class="text-sm font-semibold mt-1 tabular-nums">{{ s.documents|selectattr('completed')|list|length }} / {{ s.documents|length }} complete</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Funding components</div>
+ <div class="text-sm font-semibold mt-1 tabular-nums">{{ s.funding|length }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Professor matches</div>
+ <div class="text-sm font-semibold mt-1 tabular-nums">{{ s.professors|length }}</div>
+ </div>
+</div>
+
+{# ---------------- Details ---------------- #}
+<section id="details" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
+ <h2 class="font-semibold text-sm">Scholarship details</h2>
+ <span class="text-xs text-muted">Last updated {{ s.updated_at or '-' }}{% if s.manually_edited %} · edited in dashboard{% endif %}</span>
+ </header>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/update" class="p-4 space-y-4" id="detail-form">
+ <input type="hidden" name="version" value="{{ s.version or '' }}">
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ field("name", "Name", s.name, required=true) }}
+ {{ field("university", "University / organization", s.university) }}
+ {{ field("country", "Country", s.country) }}
+ {{ field("programme", "Related degree / programme", s.programme) }}
+ {{ select("degree_level", "Degree level", s.degree_level, SCH_DEGREE_LEVELS) }}
+ {{ field("administrator", "Scholarship administrator", s.administrator) }}
+ {{ field("application_cycle", "Application cycle", s.application_cycle) }}
+ </div>
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+ {{ select("funding_category", "Funding category", s.funding_category, SCH_FUNDING_CATEGORIES, FUNDING_CATEGORY_LABELS) }}
+ {{ select("funding_level", "Funding level", s.funding_level, SCH_FUNDING_LEVELS, FUNDING_LEVEL_LABELS) }}
+ {{ select("eligibility_status", "Eligibility status", s.eligibility_status, SCH_ELIGIBILITY_STATUSES, ELIGIBILITY_LABELS) }}
+ {{ select("verification_status", "Verification status", s.verification_status, SCH_VERIFICATION_STATUSES, VERIFICATION_LABELS) }}
+ {{ select("application_status", "Application status", s.application_status, SCH_APPLICATION_STATUSES, SCH_STATUS_LABELS) }}
+ {{ field("opens_date", "Opening date", s.opens_date, type="date") }}
+ {{ field("next_cycle", "Next expected cycle", s.next_cycle, placeholder="Only if the source supports it") }}
+ {{ field("programme_start", "Programme start", s.programme_start) }}
+ {{ field("priority_rank", "Priority rank", s.priority_rank) }}
+ {{ field("evidence_confidence", "Evidence confidence", s.evidence_confidence) }}
+ {{ field("last_verified_date", "Last verified date", s.last_verified_date, type="date") }}
+ {{ field("access_date", "Access date", s.access_date, type="date") }}
+ </div>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ field("official_url", "Official website", s.official_url, type="url") }}
+ {{ field("scholarship_url", "Scholarship page URL", s.scholarship_url, type="url") }}
+ {{ field("application_portal", "Application portal", s.application_portal, type="url") }}
+ {{ field("programme_url", "Programme URL", s.programme_url, type="url") }}
+ </div>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ area("description", "Description", s.description, rows=3) }}
+ {{ area("funding_summary", "Funding summary (full)", s.funding_summary, rows=3) }}
+ {{ area("research_fit", "Research-field relevance", s.research_fit, rows=3) }}
+ {{ area("eligibility_notes", "Eligibility notes", s.eligibility_notes, rows=2) }}
+ {{ field("gpa_requirement", "GPA / grade requirement", s.gpa_requirement) }}
+ {{ field("english_requirement", "English requirement", s.english_requirement) }}
+ {{ area("other_requirements", "Other requirements", s.other_requirements, rows=3) }}
+ {{ field("application_fee", "Application fee", s.application_fee) }}
+ {{ area("costs_candidate_pays", "Costs the candidate pays", s.costs_candidate_pays, rows=2) }}
+ {{ area("notes", "Notes", s.notes, rows=3) }}
+ {{ area("blockers", "Blockers / next actions", s.blockers, rows=3) }}
+ {{ area("supervisor_steps", "Supervisor steps", s.supervisor_steps, rows=3) }}
+ {{ area("supervisor_research_areas", "Supervisor research areas to target", s.supervisor_research_areas, rows=3) }}
+ {{ area("readiness", "Readiness notes", s.readiness, rows=2) }}
+ {{ field("transcript_status", "Transcript status", s.transcript_status) }}
+ {{ field("source_url", "Source URL", s.source_url, type="url") }}
+ {{ area("source_evidence", "Source evidence / quotes", s.source_evidence, rows=4) }}
+ </div>
+ <div class="flex flex-wrap items-center gap-2">
+ <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Save changes</button>
+ <span class="text-xs text-muted">To mark Verified, record the official source URL or evidence first.</span>
+ </div>
+ </form>
+</section>
+
+{# ---------------- Funding components ---------------- #}
+<section id="funding" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line">
+ <h2 class="font-semibold text-sm">Funding components</h2>
+ <p class="text-xs text-muted mt-0.5">Separate benefits. Tuition-only support is never shown as full funding.</p>
+ </header>
+ <div class="p-4 space-y-3">
+ {% for f in s.funding %}
+ <form method="post" action="/funding/{{ f.id }}/update" class="border border-line rounded-lg p-3">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ {{ select("component_type", "Type", f.component_type, SCH_FUNDING_COMPONENT_TYPES) }}
+ {{ field("amount_text", "Amount text", f.amount_text) }}
+ {{ field("amount_value", "Amount value", f.amount_value if f.amount_value is not none else '', type="number", extra='step="0.01"') }}
+ {{ field("currency", "Currency", f.currency, placeholder="EUR") }}
+ {{ select("frequency", "Frequency", f.frequency, SCH_FREQUENCIES, blank="-") }}
+ {{ field("conditions", "Conditions", f.conditions) }}
+ <label class="flex items-center gap-2 text-xs text-muted pt-5">
+ <input type="checkbox" name="guaranteed" value="1" {{ 'checked' if f.guaranteed }} class="rounded border-line text-accent focus:ring-accent/50"> guaranteed (not conditional)
+ </label>
+ <div class="sm:col-span-2 lg:col-span-4">
+ {{ area("description", "Description", f.description, rows=2) }}
+ </div>
+ </div>
+ <div class="flex flex-wrap items-center gap-2 mt-2">
+ <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save component</button>
+ <button type="submit" formaction="/funding/{{ f.id }}/delete" formmethod="post"
+ onclick="return confirm('Delete this funding component?')"
+ class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
+ <span class="text-xs text-muted">Source: {{ f.source_field or 'manual' }}{% if f.guaranteed %} · guaranteed{% else %} · conditional / verify{% endif %}</span>
+ </div>
+ </form>
+ {% else %}
+ <p class="text-sm text-muted">No funding components yet. Add the tuition, stipend, insurance and travel separately.</p>
+ {% endfor %}
+
+ <details class="border border-dashed border-line rounded-lg p-3" {{ 'open' if not s.funding }}>
+ <summary class="cursor-pointer text-sm font-medium text-accent">+ Add funding component</summary>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/funding/add" class="mt-3">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ {{ select("component_type", "Type", "tuition", SCH_FUNDING_COMPONENT_TYPES) }}
+ {{ field("amount_text", "Amount text", "", placeholder="e.g. EUR 1,400 per month") }}
+ {{ field("amount_value", "Amount value", "", type="number", extra='step="0.01"') }}
+ {{ field("currency", "Currency", "", placeholder="EUR") }}
+ {{ select("frequency", "Frequency", "monthly", SCH_FREQUENCIES, blank="-") }}
+ {{ field("conditions", "Conditions", "") }}
+ <label class="flex items-center gap-2 text-xs text-muted pt-5">
+ <input type="checkbox" name="guaranteed" value="1" class="rounded border-line text-accent focus:ring-accent/50"> guaranteed (not conditional)
+ </label>
+ <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", "", rows=2) }}</div>
+ </div>
+ <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add component</button>
+ </form>
+ </details>
+ </div>
+</section>
+
+{# ---------------- Deadlines ---------------- #}
+<section id="deadlines" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line">
+ <h2 class="font-semibold text-sm">Deadlines</h2>
+ <p class="text-xs text-muted mt-0.5">Stored in <code>program_deadlines</code> and linked to <code>university_programs</code>, so they also show on the Deadlines page.</p>
+ </header>
+ <div class="p-4 space-y-3">
+ {% for d in s.deadlines %}
+ <form method="post" action="/deadlines/{{ d.id }}/update" class="border border-line rounded-lg p-3">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ {{ select("deadline_type", "Deadline type", d.deadline_type, SCH_DEADLINE_TYPES) }}
+ {{ field("deadline_date", "Date", d.deadline_date, type="date", required=true) }}
+ {{ field("deadline_time", "Time (24h)", d.deadline_time, type="time") }}
+ {{ field("deadline_timezone", "Timezone", d.deadline_timezone, placeholder="UTC / Europe/Berlin") }}
+ {{ select("deadline_date_confidence", "Confidence", d.deadline_date_confidence, SCH_DEADLINE_CONFIDENCES) }}
+ {{ field("cycle_label", "Cycle label", d.cycle_label) }}
+ {{ field("source_url", "Source URL", d.source_url, type="url") }}
+ <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", d.description, rows=2) }}</div>
+ </div>
+ <div class="flex flex-wrap items-center gap-2 mt-2">
+ <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save deadline</button>
+ <button type="submit" formaction="/deadlines/{{ d.id }}/delete" formmethod="post"
+ onclick="return confirm('Delete this deadline?')"
+ class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
+ <span class="text-xs text-muted">Deadline #{{ d.id }}</span>
+ </div>
+ </form>
+ {% else %}
+ <p class="text-sm text-muted">No deadlines stored for this scholarship yet.</p>
+ {% endfor %}
+
+ <details class="border border-dashed border-line rounded-lg p-3" {{ 'open' if not s.deadlines }}>
+ <summary class="cursor-pointer text-sm font-medium text-accent">+ Add deadline</summary>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/deadlines/add" class="mt-3">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ {{ select("deadline_type", "Deadline type", "Scholarship application", SCH_DEADLINE_TYPES) }}
+ {{ field("deadline_date", "Date", "", type="date", required=true) }}
+ {{ field("deadline_time", "Time (24h)", "", type="time") }}
+ {{ field("deadline_timezone", "Timezone", "", placeholder="UTC / Europe/Berlin") }}
+ {{ select("deadline_date_confidence", "Confidence", "confirmed", SCH_DEADLINE_CONFIDENCES) }}
+ {{ field("cycle_label", "Cycle label", s.application_cycle) }}
+ {{ field("source_url", "Source URL", s.scholarship_url, type="url") }}
+ <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", "", rows=2) }}</div>
+ </div>
+ <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add deadline</button>
+ </form>
+ </details>
+ </div>
+</section>
+
+{# ---------------- Documents ---------------- #}
+<section id="documents" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
+ <div>
+ <h2 class="font-semibold text-sm">Application documents</h2>
+ <p class="text-xs text-muted mt-0.5">Requirements and completion state are stored separately in <code>scholarship_documents</code>.</p>
+ </div>
+ {% set done = s.documents|selectattr('completed')|list|length %}
+ <div class="text-right">
+ <div class="text-xs text-muted tabular-nums">{{ done }} / {{ s.documents|length }} complete</div>
+ <div class="h-2 w-28 rounded-full bg-surface2 overflow-hidden mt-1">
+ <div class="h-full bg-accent" style="width: {{ (100 * done / s.documents|length)|round(0, 'floor') if s.documents else 0 }}%"></div>
+ </div>
+ </div>
+ </header>
+ <div class="p-4 space-y-2">
+ {% for d in s.documents %}
+ <div class="border border-line rounded-lg p-3 flex flex-col md:flex-row md:items-start gap-3">
+ <form method="post" action="/documents/{{ d.id }}/toggle" class="shrink-0">
+ <button type="submit" title="{{ 'Mark incomplete' if d.completed else 'Mark complete' }}"
+ class="h-9 min-w-[9rem] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2
+ {{ 'border-[rgb(var(--pd-ok)/0.6)] bg-[rgb(var(--pd-ok)/0.12)] pd-ok '
+ if d.completed else 'border-line text-muted hover:border-accent/60' }}">
+ <span class="text-base leading-none">{{ '✓' if d.completed else '○' }}</span>
+ {{ 'Completed' if d.completed else 'Mark complete' }}
+ </button>
+ </form>
+ <form method="post" action="/documents/{{ d.id }}/update" class="flex-1 min-w-0">
+ <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+ <div class="sm:col-span-5">{{ field("name", "Document", d.name) }}</div>
+ <div class="sm:col-span-3">{{ select("submission_status", "Submission status", d.submission_status, SCH_DOC_SUBMISSION_STATUSES, DOC_SUBMISSION_LABELS) }}</div>
+ <div class="sm:col-span-4">{{ field("notes", "Notes", d.notes, placeholder="e.g. awaiting registrar stamp") }}</div>
+ </div>
+ <div class="flex flex-wrap items-center gap-2 mt-2">
+ <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save document</button>
+ <button type="submit" formaction="/documents/{{ d.id }}/delete" formmethod="post"
+ onclick="return confirm('Delete this document requirement?')"
+ class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
+ {% if d.completed_at %}<span class="text-xs text-muted">Completed {{ d.completed_at }}</span>{% endif %}
+ {% if d.doc_type %}<span class="text-xs text-muted">· {{ d.doc_type }}</span>{% endif %}
+ </div>
+ </form>
+ </div>
+ {% else %}
+ <p class="text-sm text-muted">No required documents stored yet.</p>
+ {% endfor %}
+
+ <details class="border border-dashed border-line rounded-lg p-3" {{ 'open' if not s.documents }}>
+ <summary class="cursor-pointer text-sm font-medium text-accent">+ Add required document</summary>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/documents/add" class="mt-3">
+ <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+ <div class="sm:col-span-5">{{ field("name", "Document name", "", required=true, placeholder="e.g. Official transcript and grading scale") }}</div>
+ <div class="sm:col-span-3">{{ select("submission_status", "Submission status", "not_started", SCH_DOC_SUBMISSION_STATUSES, DOC_SUBMISSION_LABELS) }}</div>
+ <div class="sm:col-span-4">{{ field("notes", "Notes", "") }}</div>
+ </div>
+ <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add document</button>
+ </form>
+ </details>
+ </div>
+</section>
+
+{# ---------------- Professor matches ---------------- #}
+<section id="professors" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line">
+ <h2 class="font-semibold text-sm">Professor matches</h2>
+ <p class="text-xs text-muted mt-0.5">Live joins with <code>professors</code>. A research match is never confirmed supervision without recorded evidence.</p>
+ </header>
+ <div class="p-4 space-y-3">
+ {% for l in s.professors %}
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/professors/{{ l.professor_id|urlencode }}/update" class="border border-line rounded-lg p-3">
+ <div class="flex flex-wrap items-center gap-2 mb-2">
+ <a href="/professor/{{ l.professor_id|urlencode }}" class="font-medium hover:text-accent">{{ l.professor_name }}</a>
+ <span class="text-xs text-muted">{{ l.professor_university }} · {{ l.professor_country }}</span>
+ {{ status_badge(l.professor_outreach_status) }}
+ <span class="pd-badge {{ SUPERVISION_COLORS.get(l.supervision_status, 'pd-badge-neutral') }}">{{ SUPERVISION_LABELS.get(l.supervision_status, l.supervision_status) }}</span>
+ <span class="text-xs text-muted">match: {{ l.match_confidence }}</span>
+ {% if l.final_score_masters is not none %}<span class="text-xs text-muted">score {{ l.final_score_masters }}/10</span>{% endif %}
+ </div>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+ {{ area("fit_explanation", "Research-fit explanation", l.fit_explanation, rows=3) }}
+ {{ area("research_areas", "Relevant research areas", l.research_areas, rows=2) }}
+ {{ area("evidence", "Evidence / source", l.evidence, rows=2) }}
+ <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+ {{ select("supervision_status", "Supervision status", l.supervision_status, SCH_SUPERVISION_STATUSES, SUPERVISION_LABELS) }}
+ {{ select("match_confidence", "Match confidence", l.match_confidence, ["manual", "scored_plan", "institution_match", "research_match"]) }}
+ </div>
+ </div>
+ <div class="flex flex-wrap items-center gap-2 mt-2">
+ <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save match</button>
+ <button type="submit" formaction="/scholarships/{{ s.id|urlencode }}/professors/{{ l.professor_id|urlencode }}/remove" formmethod="post"
+ onclick="return confirm('Remove this professor link?')"
+ class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Remove</button>
+ <span class="text-xs text-muted">Outreach status comes live from the professor record.</span>
+ </div>
+ </form>
+ {% else %}
+ <p class="text-sm text-muted">No professor matches linked to this scholarship yet.</p>
+ {% endfor %}
+
+ <details class="border border-dashed border-line rounded-lg p-3" {{ 'open' if not s.professors }}>
+ <summary class="cursor-pointer text-sm font-medium text-accent">+ Link a professor from the database</summary>
+ <form method="post" action="/scholarships/{{ s.id|urlencode }}/professors/add" class="mt-3">
+ <label class="block">
+ <span class="text-xs text-muted">Professor <span class="pd-danger">*</span></span>
+ <select name="professor_id" required class="mt-1 w-full h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">Select professor…</option>
+ {% for p in prof_options %}
+ <option value="{{ p.id }}">{{ p.professor }} - {{ p.university }} ({{ p.masters_recommendation or 'unscored' }}{% if p.final_score_masters is not none %}, {{ p.final_score_masters }}/10{% endif %})</option>
+ {% endfor %}
+ </select>
+ </label>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
+ {{ area("fit_explanation", "Research-fit explanation", "", rows=2) }}
+ {{ area("research_areas", "Relevant research areas", "", rows=2) }}
+ {{ area("evidence", "Evidence / source", "", rows=2) }}
+ <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+ {{ select("supervision_status", "Supervision status", "unconfirmed", SCH_SUPERVISION_STATUSES, SUPERVISION_LABELS) }}
+ {{ select("match_confidence", "Match confidence", "manual", ["manual", "scored_plan", "institution_match", "research_match"]) }}
+ </div>
+ </div>
+ <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Link professor</button>
+ </form>
+ </details>
+ </div>
+</section>
+
+{% set entity_type = 'scholarship' %}{% set entity_id = s.id %}
+
+{# ---------------- Provenance & history ---------------- #}
+<section id="history" class="bg-surface border border-line rounded-xl shadow-sm mb-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line">
+ <h2 class="font-semibold text-sm">Provenance and change history</h2>
+ </header>
+ <div class="p-4">
+ <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs mb-4">
+ <div><dt class="text-muted">Source file</dt><dd class="break-all">{{ s.source_file or '- (created in dashboard)' }}</dd></div>
+ <div><dt class="text-muted">Source ID</dt><dd>{{ s.source_id or s.id }}</dd></div>
+ <div><dt class="text-muted">Source URL</dt><dd class="break-all">{% set _surl = s.source_url|safe_href %}{% if _surl %}<a href="{{ _surl }}" target="_blank" rel="noopener" class="text-accent hover:underline">{{ s.source_url }}</a>{% else %}-{% endif %}</dd></div>
+ <div><dt class="text-muted">Imported at</dt><dd>{{ s.imported_at or '-' }}</dd></div>
+ <div><dt class="text-muted">Created at</dt><dd>{{ s.created_at or '-' }}</dd></div>
+ <div><dt class="text-muted">Last verified</dt><dd>{{ s.last_verified_date or '-' }}</dd></div>
+ </dl>
+ <div class="overflow-x-auto border border-line rounded-lg">
+ <table class="w-full text-xs min-w-[42rem]">
+ <thead class="bg-surface2/50 text-muted">
+ <tr>
+ <th class="text-left px-3 py-2">When (UTC)</th>
+ <th class="text-left px-3 py-2">By</th>
+ <th class="text-left px-3 py-2">Action</th>
+ <th class="text-left px-3 py-2">Field</th>
+ <th class="text-left px-3 py-2">Old → new</th>
+ <th class="text-left px-3 py-2">Summary</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for h in s.history %}
+ <tr class="border-t border-line align-top">
+ <td class="px-3 py-1.5 whitespace-nowrap">{{ h.changed_at }}</td>
+ <td class="px-3 py-1.5">{{ h.changed_by }}</td>
+ <td class="px-3 py-1.5">{{ h.action }}</td>
+ <td class="px-3 py-1.5 break-all">{{ h.field_name or '' }}</td>
+ <td class="px-3 py-1.5 break-all">
+ {% if h.old_value is not none or h.new_value is not none %}
+ <span class="text-muted">{{ (h.old_value or '')[:80] }}</span> → {{ (h.new_value or '')[:120] }}
+ {% endif %}
+ </td>
+ <td class="px-3 py-1.5 break-words">{{ h.summary or '' }}</td>
+ </tr>
+ {% else %}
+ <tr><td colspan="6" class="px-3 py-3 text-muted">No history yet.</td></tr>
+ {% endfor %}
+ </tbody>
+ </table>
+ </div>
+ </div>
+</section>
+{% endblock %}

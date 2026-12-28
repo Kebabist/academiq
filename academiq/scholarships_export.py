@@ -1,0 +1,556 @@
+"""Reproducible exports generated from the SQLite funding database."""
+from __future__ import annotations
+
+import csv
+import json
+import sqlite3
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from xml.sax.saxutils import escape
+
+SNAPSHOT_FLAG = "generated_snapshot_from_sqlite"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _connect(db_path: str | Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def gather(db_path: str | Path, generated_at: str | None = None) -> dict[str, Any]:
+    generated_at = generated_at or _now()
+    conn = _connect(db_path)
+    try:
+        scholarships = [dict(r) for r in conn.execute("SELECT * FROM scholarships ORDER BY id").fetchall()]
+        funding = [dict(r) for r in conn.execute("SELECT * FROM scholarship_funding ORDER BY scholarship_id, id").fetchall()]
+        deadlines = [dict(r) for r in conn.execute(
+            """SELECT * FROM program_deadlines WHERE scholarship_id IS NOT NULL
+               ORDER BY scholarship_id, deadline_date IS NULL, deadline_date, deadline_time, id""").fetchall()]
+        documents = [dict(r) for r in conn.execute(
+            "SELECT * FROM scholarship_documents ORDER BY scholarship_id, sort_order, id").fetchall()]
+        links = [dict(r) for r in conn.execute(
+            """SELECT sp.*, p.professor AS professor_name, p.university AS professor_university,
+                      p.status AS professor_outreach_status
+               FROM scholarship_professors sp
+               LEFT JOIN professors p ON p.id = sp.professor_id
+               ORDER BY sp.scholarship_id, p.professor COLLATE NOCASE""").fetchall()]
+        internships = [dict(r) for r in conn.execute("SELECT * FROM internships ORDER BY id").fetchall()]
+        history = [dict(r) for r in conn.execute("SELECT * FROM funding_history ORDER BY id").fetchall()]
+        imports = [dict(r) for r in conn.execute(
+            "SELECT id, started_at, finished_at, source_dir, stats_json FROM funding_imports ORDER BY id").fetchall()]
+    finally:
+        conn.close()
+
+    funding_by_sid: dict[str, list[dict[str, Any]]] = {}
+    for f in funding:
+        funding_by_sid.setdefault(f["scholarship_id"], []).append(f)
+    deadlines_by_sid: dict[str, list[dict[str, Any]]] = {}
+    for d in deadlines:
+        deadlines_by_sid.setdefault(d["scholarship_id"], []).append(d)
+    docs_by_sid: dict[str, list[dict[str, Any]]] = {}
+    for d in documents:
+        docs_by_sid.setdefault(d["scholarship_id"], []).append(d)
+    links_by_sid: dict[str, list[dict[str, Any]]] = {}
+    for l in links:
+        links_by_sid.setdefault(l["scholarship_id"], []).append(l)
+    sch_history: dict[str, list[dict[str, Any]]] = {}
+    int_history: dict[str, list[dict[str, Any]]] = {}
+    for h in history:
+        et = h["entity_type"]
+        eid = str(h["entity_id"])
+        if et == "scholarship":
+            sch_history.setdefault(eid, []).append(h)
+        elif et == "internship":
+            int_history.setdefault(eid, []).append(h)
+
+    by_sid: dict[str, dict[str, Any]] = {}
+    for sch in scholarships:
+        sid = sch["id"]
+        by_sid[sid] = sch
+        sch["funding"] = funding_by_sid.get(sid, [])
+        sch["deadlines"] = deadlines_by_sid.get(sid, [])
+        sch["documents"] = docs_by_sid.get(sid, [])
+        sch["professors"] = links_by_sid.get(sid, [])
+        sch["history"] = sch_history.get(sid, [])
+    for it in internships:
+        it["history"] = int_history.get(str(it["id"]), [])
+
+    return {
+        "metadata": {
+            "generated_at": generated_at,
+            "snapshot": SNAPSHOT_FLAG,
+            "source_database": str(Path(db_path).resolve()),
+            "note": "Generated snapshot from the SQLite funding database. SQLite is the live source of truth.",
+            "counts": {
+                "scholarships": len(scholarships),
+                "funding_components": len(funding),
+                "deadlines": len(deadlines),
+                "documents": len(documents),
+                "professor_links": len(links),
+                "internships": len(internships),
+                "history_rows": len(history),
+            },
+        },
+        "scholarships": scholarships,
+        "internships": internships,
+        "history": history,
+        "imports": imports,
+    }
+
+
+# --- CSV ---------------------------------------------------------------------
+
+def _csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula leading characters (CSV injection) without changing text content."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def _write_csv(path: Path, headers: list[str], rows: list[list[Any]]) -> None:
+    with path.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(headers)
+        for row in rows:
+            w.writerow([_csv_cell("" if v is None else v) for v in row])
+
+
+def _csv_headers(base: list[str]) -> list[str]:
+    return base + ["generated_at", "snapshot_type"]
+
+
+def write_csvs(data: dict[str, Any], out: Path) -> dict[str, str]:
+    gen = data["metadata"]["generated_at"]
+    files: dict[str, str] = {}
+
+    sch_headers = [
+        "id", "name", "university", "country", "faculty", "programme", "degree_level",
+        "administrator", "description", "official_url", "programme_url",
+        "application_portal", "scholarship_url", "funding_category", "funding_level",
+        "funding_summary", "eligibility_status", "eligibility_notes",
+        "verification_status", "application_status", "application_cycle",
+        "opens_date", "next_cycle", "programme_start", "research_fit",
+        "gpa_requirement", "english_requirement", "other_requirements",
+        "application_fee", "costs_candidate_pays", "notes", "blockers",
+        "supervisor_steps", "supervisor_research_areas", "readiness",
+        "transcript_status", "source_file", "source_id", "source_url",
+        "source_evidence", "access_date", "last_verified_date", "priority_rank",
+        "evidence_confidence", "archived", "created_at", "updated_at",
+    ]
+    rows = []
+    for s in data["scholarships"]:
+        row = [s.get(h) for h in sch_headers]
+        row += [gen, SNAPSHOT_FLAG]
+        rows.append(row)
+    path = out / "scholarships.csv"
+    _write_csv(path, _csv_headers(sch_headers), rows)
+    files["scholarships_csv"] = str(path)
+
+    fund_headers = ["id", "scholarship_id", "scholarship_name", "component_type", "description",
+                    "amount_text", "amount_value", "currency", "frequency", "conditions",
+                    "guaranteed", "source_field", "created_at", "updated_at"]
+    names = {s["id"]: s.get("name", "") for s in data["scholarships"]}
+    rows = []
+    for s in data["scholarships"]:
+        for f in s["funding"]:
+            row = [f.get("id"), f.get("scholarship_id"), names.get(f.get("scholarship_id"), "")]
+            row += [f.get(h) for h in fund_headers[3:]]
+            row += [gen, SNAPSHOT_FLAG]
+            rows.append(row)
+    path = out / "funding_components.csv"
+    _write_csv(path, _csv_headers(fund_headers), rows)
+    files["funding_components_csv"] = str(path)
+
+    dl_headers = ["id", "scholarship_id", "scholarship_name", "deadline_type", "deadline_date",
+                  "deadline_time", "deadline_timezone", "deadline_date_confidence",
+                  "cycle_label", "description", "source_url"]
+    rows = []
+    for s in data["scholarships"]:
+        for d in s["deadlines"]:
+            rows.append([d.get("id"), d.get("scholarship_id"), names.get(d.get("scholarship_id"), ""),
+                         d.get("deadline_type"), d.get("deadline_date"), d.get("deadline_time"),
+                         d.get("deadline_timezone"), d.get("deadline_date_confidence"),
+                         d.get("cycle_label"), d.get("description"), d.get("source_url"),
+                         gen, SNAPSHOT_FLAG])
+    path = out / "deadlines.csv"
+    _write_csv(path, _csv_headers(dl_headers), rows)
+    files["deadlines_csv"] = str(path)
+
+    doc_headers = ["id", "scholarship_id", "scholarship_name", "name", "doc_type", "notes",
+                   "completed", "completed_at", "submission_status", "sort_order"]
+    rows = []
+    for s in data["scholarships"]:
+        for d in s["documents"]:
+            rows.append([d.get("id"), d.get("scholarship_id"), names.get(d.get("scholarship_id"), ""),
+                         d.get("name"), d.get("doc_type"), d.get("notes"), d.get("completed"),
+                         d.get("completed_at"), d.get("submission_status"), d.get("sort_order"),
+                         gen, SNAPSHOT_FLAG])
+    path = out / "documents.csv"
+    _write_csv(path, _csv_headers(doc_headers), rows)
+    files["documents_csv"] = str(path)
+
+    pm_headers = ["scholarship_id", "scholarship_name", "professor_id", "professor_name",
+                  "professor_university", "fit_explanation", "research_areas", "evidence",
+                  "match_confidence", "match_status", "supervision_status",
+                  "professor_outreach_status", "updated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        for l in s["professors"]:
+            rows.append([l.get("scholarship_id"), names.get(l.get("scholarship_id"), ""),
+                         l.get("professor_id"), l.get("professor_name"),
+                         l.get("professor_university"), l.get("fit_explanation"),
+                         l.get("research_areas"), l.get("evidence"), l.get("match_confidence"),
+                         l.get("match_status"), l.get("supervision_status"),
+                         l.get("professor_outreach_status"), l.get("updated_at"),
+                         gen, SNAPSHOT_FLAG])
+    path = out / "professor_matches.csv"
+    _write_csv(path, _csv_headers(pm_headers), rows)
+    files["professor_matches_csv"] = str(path)
+
+    int_headers = [
+        "id", "organization", "position", "field", "location", "country", "mode", "paid",
+        "pay_text", "currency", "amount_value", "frequency", "travel_support",
+        "accommodation", "visa_support", "eligibility", "enrollment_requirements",
+        "start_date", "end_date", "duration", "deadline_text", "deadline_date",
+        "deadline_time", "deadline_timezone", "official_url", "status",
+        "verification_status", "notes", "source_file", "source_id", "source_url",
+        "access_date", "archived", "created_at", "updated_at",
+    ]
+    rows = []
+    for it in data["internships"]:
+        rows.append([it.get(h) for h in int_headers] + [gen, SNAPSHOT_FLAG])
+    path = out / "internships.csv"
+    _write_csv(path, _csv_headers(int_headers), rows)
+    files["internships_csv"] = str(path)
+    return files
+
+
+# --- XLSX (minimal OOXML writer, stdlib only) --------------------------------
+
+def _col_letter(n: int) -> str:
+    s = ""
+    while n:
+        n, rem = divmod(n - 1, 26)
+        s = chr(65 + rem) + s
+    return s
+
+
+def _cell(ref: str, value: Any, style: int) -> str:
+    if value is None:
+        value = ""
+    text = str(value)
+    return f'<c r="{ref}" s="{style}" t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
+
+
+def _sheet_xml(headers: list[str], rows: list[list[Any]], widths: list[int]) -> str:
+    all_rows = [headers] + rows
+    ncols = len(headers)
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        '<sheetViews><sheetView workbookViewId="0">'
+        '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+        '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>',
+        '<sheetFormatPr defaultRowHeight="15"/>',
+        '<cols>' + "".join(
+            f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>'
+            for i, w in enumerate(widths, start=1)) + '</cols>',
+        '<sheetData>',
+    ]
+    for ridx, rowvals in enumerate(all_rows, start=1):
+        style = 1 if ridx == 1 else 2
+        parts.append(f'<row r="{ridx}">')
+        for cidx, val in enumerate(rowvals, start=1):
+            parts.append(_cell(f"{_col_letter(cidx)}{ridx}", val, style))
+        parts.append('</row>')
+    parts.append('</sheetData>')
+    if ncols:
+        parts.append(f'<autoFilter ref="A1:{_col_letter(ncols)}{max(1, len(all_rows))}"/>')
+    parts.append('<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>')
+    parts.append('</worksheet>')
+    return "".join(parts)
+
+
+_STYLES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+    '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+    '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+    '<fill><patternFill patternType="gray125"/></fill></fills>'
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">'
+    '<alignment vertical="top" wrapText="1"/></xf></cellXfs>'
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+    '</styleSheet>'
+)
+
+
+def write_xlsx(data: dict[str, Any], path: Path) -> None:
+    gen = data["metadata"]["generated_at"]
+    names = {s["id"]: s.get("name", "") for s in data["scholarships"]}
+    sheets: list[tuple[str, list[str], list[list[Any]], list[int]]] = []
+
+    sch_headers = ["id", "name", "university", "country", "programme", "degree_level",
+                   "funding_category", "funding_level", "funding_summary",
+                   "eligibility_status", "verification_status", "application_status",
+                   "application_cycle", "opens_date", "next_cycle", "research_fit",
+                   "official_url", "scholarship_url", "application_portal", "notes",
+                   "blockers", "readiness", "transcript_status", "source_url",
+                   "source_file", "access_date", "last_verified_date", "archived",
+                   "generated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        row = []
+        for h in sch_headers:
+            row.append(gen if h == "generated_at" else s.get(h))
+        rows.append(row)
+    sheets.append(("Scholarships", sch_headers, rows,
+                   [10, 42, 32, 22, 40, 10, 18, 12, 46, 12, 14, 12, 24, 12, 26, 46, 40, 40, 40, 40, 40, 40, 14, 40, 32, 12, 12, 9, 20]))
+
+    headers = ["id", "scholarship_id", "scholarship_name", "component_type", "description",
+               "amount_text", "amount_value", "currency", "frequency", "conditions",
+               "guaranteed", "source_field", "generated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        for f in s["funding"]:
+            rows.append([f.get("id"), f.get("scholarship_id"), names.get(f.get("scholarship_id"), ""),
+                         f.get("component_type"), f.get("description"), f.get("amount_text"),
+                         f.get("amount_value"), f.get("currency"), f.get("frequency"),
+                         f.get("conditions"), f.get("guaranteed"), f.get("source_field"), gen])
+    sheets.append(("Funding_Components", headers, rows, [8, 12, 36, 14, 60, 40, 12, 10, 12, 40, 11, 16, 20]))
+
+    headers = ["id", "scholarship_id", "scholarship_name", "deadline_type", "deadline_date",
+               "deadline_time", "deadline_timezone", "deadline_date_confidence",
+               "cycle_label", "description", "source_url", "generated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        for d in s["deadlines"]:
+            rows.append([d.get("id"), d.get("scholarship_id"), names.get(d.get("scholarship_id"), ""),
+                         d.get("deadline_type"), d.get("deadline_date"), d.get("deadline_time"),
+                         d.get("deadline_timezone"), d.get("deadline_date_confidence"),
+                         d.get("cycle_label"), d.get("description"), d.get("source_url"), gen])
+    sheets.append(("Deadlines", headers, rows, [8, 12, 36, 22, 12, 9, 18, 14, 24, 60, 40, 20]))
+
+    headers = ["id", "scholarship_id", "scholarship_name", "name", "doc_type", "notes",
+               "completed", "completed_at", "submission_status", "generated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        for d in s["documents"]:
+            rows.append([d.get("id"), d.get("scholarship_id"), names.get(d.get("scholarship_id"), ""),
+                         d.get("name"), d.get("doc_type"), d.get("notes"), d.get("completed"),
+                         d.get("completed_at"), d.get("submission_status"), gen])
+    sheets.append(("Documents", headers, rows, [8, 12, 36, 46, 12, 36, 10, 22, 18, 20]))
+
+    headers = ["scholarship_id", "scholarship_name", "professor_id", "professor_name",
+               "professor_university", "fit_explanation", "research_areas", "evidence",
+               "match_confidence", "match_status", "supervision_status",
+               "professor_outreach_status", "generated_at"]
+    rows = []
+    for s in data["scholarships"]:
+        for l in s["professors"]:
+            rows.append([l.get("scholarship_id"), names.get(l.get("scholarship_id"), ""),
+                         l.get("professor_id"), l.get("professor_name"),
+                         l.get("professor_university"), l.get("fit_explanation"),
+                         l.get("research_areas"), l.get("evidence"), l.get("match_confidence"),
+                         l.get("match_status"), l.get("supervision_status"),
+                         l.get("professor_outreach_status"), gen])
+    sheets.append(("Professor_Matches", headers, rows, [12, 36, 34, 22, 28, 60, 40, 46, 18, 16, 20, 18, 20]))
+
+    int_headers = ["id", "organization", "position", "field", "location", "country", "mode",
+                   "paid", "pay_text", "currency", "amount_value", "frequency",
+                   "travel_support", "accommodation", "visa_support", "eligibility",
+                   "enrollment_requirements", "start_date", "end_date", "duration",
+                   "deadline_text", "deadline_date", "deadline_time", "deadline_timezone",
+                   "official_url", "status", "verification_status", "notes", "source_file",
+                   "source_url", "access_date", "archived", "generated_at"]
+    rows = []
+    for it in data["internships"]:
+        rows.append([gen if h == "generated_at" else it.get(h) for h in int_headers])
+    sheets.append(("Internships", int_headers, rows,
+                   [8, 30, 36, 14, 26, 16, 11, 9, 36, 10, 12, 11, 40, 24, 20, 46, 36, 12, 12, 12, 30, 12, 9, 16, 40, 11, 14, 46, 30, 40, 12, 9, 20]))
+
+    meta_rows = [
+        ["generated_at", gen],
+        ["snapshot", SNAPSHOT_FLAG],
+        ["source_database", data["metadata"]["source_database"]],
+        ["note", data["metadata"]["note"]],
+    ] + [[f"count:{k}", v] for k, v in data["metadata"]["counts"].items()]
+    sheets.append(("Export_Info", ["key", "value"], meta_rows, [24, 80]))
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        n = len(sheets)
+        overrides = "".join(
+            f'<Override PartName="/xl/worksheets/sheet{i}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            for i in range(1, n + 1))
+        z.writestr("[Content_Types].xml", (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            + overrides + '</Types>'))
+        z.writestr("_rels/.rels", (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>'))
+        sheet_tags = "".join(
+            f'<sheet name="{escape(name)}" sheetId="{i}" r:id="rId{i}"/>'
+            for i, (name, _, _, _) in enumerate(sheets, start=1))
+        z.writestr("xl/workbook.xml", (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets>{sheet_tags}</sheets></workbook>'))
+        rel_tags = "".join(
+            f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+            for i in range(1, n + 1))
+        rel_tags += (f'<Relationship Id="rId{n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>')
+        z.writestr("xl/_rels/workbook.xml.rels", (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            + rel_tags + '</Relationships>'))
+        z.writestr("xl/styles.xml", _STYLES)
+        for i, (_name, headers, rows, widths) in enumerate(sheets, start=1):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", _sheet_xml(headers, rows, widths))
+
+
+# --- Markdown ----------------------------------------------------------------
+
+def write_markdowns(data: dict[str, Any], out: Path) -> dict[str, str]:
+    gen = data["metadata"]["generated_at"]
+    files: dict[str, str] = {}
+    header = (f"<!-- {SNAPSHOT_FLAG} | generated_at: {gen} | source: SQLite -->\n"
+              f"> Generated snapshot from the SQLite funding database at {gen}. "
+              "SQLite is the live source of truth.\n\n")
+
+    lines = ["# Funding database snapshot", "", f"Generated: {gen}", ""]
+    for k, v in data["metadata"]["counts"].items():
+        lines.append(f"- {k}: {v}")
+    lines += ["", "## Scholarships", "",
+              "| ID | Name | University | Country | Verification | Status | Funding | Next deadline | Docs | Professors |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    for s in data["scholarships"]:
+        next_dl = min((d["deadline_date"] for d in s["deadlines"] if d.get("deadline_date")), default="—")
+        docs_done = sum(1 for d in s["documents"] if d.get("completed"))
+        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {}/{} | {} |".format(
+            s["id"], (s.get("name") or "").replace("|", "/"), (s.get("university") or "").replace("|", "/"),
+            s.get("country") or "", s.get("verification_status") or "", s.get("application_status") or "",
+            s.get("funding_level") or "", next_dl, docs_done, len(s["documents"]), len(s["professors"])))
+    path = out / "funding_database_report.md"
+    path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    files["funding_report_md"] = str(path)
+
+    lines = ["# Deadlines snapshot", "", f"Generated: {gen}", "",
+             "| Date | Time | Timezone | Scholarship | Type | Confidence | Description |",
+             "|---|---|---|---|---|---|---|"]
+    all_dl = []
+    for s in data["scholarships"]:
+        for d in s["deadlines"]:
+            all_dl.append((d, s))
+    all_dl.sort(key=lambda x: (x[0].get("deadline_date") or "9999", x[0].get("deadline_time") or ""))
+    for d, s in all_dl:
+        lines.append("| {} | {} | {} | {} {} | {} | {} | {} |".format(
+            d.get("deadline_date") or "", d.get("deadline_time") or "", d.get("deadline_timezone") or "",
+            s["id"], (s.get("name") or "").replace("|", "/"), d.get("deadline_type") or "",
+            d.get("deadline_date_confidence") or "", (d.get("description") or "").replace("|", "/").replace("\n", " ")))
+    path = out / "deadlines_report.md"
+    path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    files["deadlines_md"] = str(path)
+
+    lines = ["# Document tracker snapshot", "", f"Generated: {gen}", ""]
+    for s in data["scholarships"]:
+        if not s["documents"]:
+            continue
+        done = sum(1 for d in s["documents"] if d.get("completed"))
+        lines += [f"## {s['id']} {s.get('name', '')} ({done}/{len(s['documents'])})", ""]
+        for d in s["documents"]:
+            box = "x" if d.get("completed") else " "
+            note = f" — {d['notes']}" if d.get("notes") else ""
+            lines.append(f"- [{box}] {d['name']} [{d.get('submission_status') or 'not_started'}]{note}")
+        lines.append("")
+    path = out / "document_tracker_report.md"
+    path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    files["documents_md"] = str(path)
+
+    lines = ["# Professor matches snapshot", "", f"Generated: {gen}", ""]
+    by_prof: dict[str, list[tuple[dict, dict]]] = {}
+    for s in data["scholarships"]:
+        for l in s["professors"]:
+            by_prof.setdefault(l["professor_id"], []).append((l, s))
+    for pid, items in sorted(by_prof.items(), key=lambda kv: (kv[1][0][0].get("professor_name") or "").lower()):
+        first = items[0][0]
+        lines.append(f"## {first.get('professor_name')} ({first.get('professor_university') or ''})")
+        lines.append("")
+        for l, s in items:
+            lines.append(f"- **{s['id']} {s.get('name', '')}** — {l.get('supervision_status')} "
+                         f"({l.get('match_confidence')}); outreach: {l.get('professor_outreach_status') or 'not_contacted'}")
+            if l.get("fit_explanation"):
+                lines.append(f"  - Fit: {l['fit_explanation']}")
+            if l.get("research_areas"):
+                lines.append(f"  - Research areas: {l['research_areas']}")
+        lines.append("")
+    path = out / "professor_matches_report.md"
+    path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    files["professors_md"] = str(path)
+
+    lines = ["# Internships snapshot", "", f"Generated: {gen}", "",
+             "| ID | Organization | Position | Location | Mode | Paid | Pay | Deadline | Status | Verification |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    for it in data["internships"]:
+        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            it["id"], (it.get("organization") or "").replace("|", "/"),
+            (it.get("position") or "").replace("|", "/"), (it.get("location") or "").replace("|", "/"),
+            it.get("mode") or "", it.get("paid") or "", (it.get("pay_text") or "").replace("|", "/"),
+            it.get("deadline_date") or it.get("deadline_text") or "—", it.get("status") or "",
+            it.get("verification_status") or ""))
+    path = out / "internships_report.md"
+    path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    files["internships_md"] = str(path)
+    return files
+
+
+def export_all(db_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    data = gather(db_path)
+    files: dict[str, str] = {}
+    files.update(write_csvs(data, out))
+    files.update(write_markdowns(data, out))
+
+    json_path = out / "funding_database.json"
+    json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    files["json"] = str(json_path)
+
+    xlsx_path = out / "funding_database.xlsx"
+    write_xlsx(data, xlsx_path)
+    files["xlsx"] = str(xlsx_path)
+
+    manifest = {
+        "generated_at": data["metadata"]["generated_at"],
+        "snapshot": SNAPSHOT_FLAG,
+        "source_database": data["metadata"]["source_database"],
+        "out_dir": str(out.resolve()),
+        "files": files,
+        "counts": data["metadata"]["counts"],
+    }
+    (out / "export_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    files["manifest"] = str(out / "export_manifest.json")
+    return manifest
+
+
+def default_export_dir(db_path: str | Path) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Path(db_path).resolve().parent.parent / "exports" / "scholarships" / f"export_{stamp}"

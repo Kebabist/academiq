@@ -1,0 +1,77 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header, card with context %}
+{% from "_sch_macros.html" import field, area, select, alert with context %}
+
+{% block title %}New scholarship · Research workspace{% endblock %}
+
+{% block content %}
+{{ page_header("New scholarship", "Saved directly to the SQLite funding database", back_href="/scholarships", back_label="Scholarships") }}
+{{ alert(error) }}
+
+<form method="post" action="/scholarships/create" class="space-y-4 max-w-5xl">
+ <input type="hidden" name="submission_token" value="{{ submission_token or '' }}">
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold text-sm mb-3">Core details</h2>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ field("name", "Name", values.get("name", ""), required=true, placeholder="e.g. Example University Master's Scholarship") }}
+ {{ field("university", "University / organization", values.get("university", "")) }}
+ {{ field("country", "Country", values.get("country", ""), placeholder="e.g. Germany") }}
+ {{ field("programme", "Related degree / programme", values.get("programme", "")) }}
+ {{ select("degree_level", "Degree level", values.get("degree_level", "master"), SCH_DEGREE_LEVELS, blank="Select…") }}
+ {{ field("administrator", "Scholarship administrator", values.get("administrator", "")) }}
+ {{ field("official_url", "Official website", values.get("official_url", ""), type="url", placeholder="https://…") }}
+ {{ field("scholarship_url", "Scholarship page URL", values.get("scholarship_url", ""), type="url", placeholder="https://…") }}
+ {{ field("application_portal", "Application portal", values.get("application_portal", ""), type="url", placeholder="https://…") }}
+ {{ field("application_cycle", "Application cycle", values.get("application_cycle", ""), placeholder="e.g. Fall 2027") }}
+ </div>
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold text-sm mb-3">Funding, eligibility and status</h2>
+ <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+ {{ select("funding_category", "Funding category", values.get("funding_category", "institutional"), SCH_FUNDING_CATEGORIES, FUNDING_CATEGORY_LABELS) }}
+ {{ select("funding_level", "Funding level", values.get("funding_level", "unknown"), SCH_FUNDING_LEVELS, FUNDING_LEVEL_LABELS) }}
+ {{ select("eligibility_status", "Eligibility status", values.get("eligibility_status", "unknown"), SCH_ELIGIBILITY_STATUSES, ELIGIBILITY_LABELS) }}
+ {{ select("verification_status", "Verification status", values.get("verification_status", "unverified"), SCH_VERIFICATION_STATUSES, VERIFICATION_LABELS) }}
+ {{ select("application_status", "Application status", values.get("application_status", "not_started"), SCH_APPLICATION_STATUSES, SCH_STATUS_LABELS) }}
+ {{ field("opens_date", "Opening date", values.get("opens_date", ""), type="date") }}
+ </div>
+ <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ area("funding_summary", "Funding summary", values.get("funding_summary", "")) }}
+ {{ area("eligibility_notes", "Eligibility notes / conditions", values.get("eligibility_notes", "")) }}
+ </div>
+ <p class="text-xs text-muted mt-2">Tuition-only funding must use the <strong>Tuition only</strong> funding level. A record becomes Verified only when its official source is recorded below.</p>
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold text-sm mb-3">Requirements and notes</h2>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ area("description", "Description", values.get("description", ""), rows=3) }}
+ {{ area("research_fit", "Research-field relevance", values.get("research_fit", ""), rows=3) }}
+ {{ field("gpa_requirement", "GPA / grade requirement", values.get("gpa_requirement", "")) }}
+ {{ field("english_requirement", "English requirement", values.get("english_requirement", "")) }}
+ {{ area("other_requirements", "Other requirements", values.get("other_requirements", "")) }}
+ {{ field("application_fee", "Application fee", values.get("application_fee", "")) }}
+ {{ area("costs_candidate_pays", "Costs the candidate pays", values.get("costs_candidate_pays", "")) }}
+ {{ area("notes", "Notes", values.get("notes", "")) }}
+ {{ area("blockers", "Blockers", values.get("blockers", "")) }}
+ {{ area("supervisor_steps", "Supervisor steps", values.get("supervisor_steps", "")) }}
+ </div>
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold text-sm mb-3">Source and provenance</h2>
+ <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+ {{ field("source_url", "Source URL", values.get("source_url", ""), type="url", placeholder="https://…") }}
+ {{ field("priority_rank", "Priority rank", values.get("priority_rank", "")) }}
+ {{ area("source_evidence", "Source evidence / quotes", values.get("source_evidence", ""), rows=3) }}
+ {{ field("last_verified_date", "Last verified date", values.get("last_verified_date", ""), type="date") }}
+ </div>
+ </div>
+
+ <div class="flex flex-wrap items-center gap-2">
+ <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Create scholarship</button>
+ <a href="/scholarships" class="h-9 px-3 rounded-lg border border-line text-sm inline-flex items-center">Cancel</a>
+ </div>
+</form>
+{% endblock %}

@@ -1,0 +1,86 @@
+{#- Component library: badges, cards, tiles, headers, empty states. -#}
+
+{% macro _badge(text, colors) %}
+ {% if colors %}
+ <span class="pd-badge whitespace-nowrap {{ colors if colors is string else colors|join(' ') }}">{{ text }}</span>
+ {% else %}
+ <span class="pd-badge whitespace-nowrap bg-surface2 text-muted">{{ text }}</span>
+ {% endif %}
+{% endmacro %}
+
+{% macro status_badge(status) %}
+ {{ _badge(STATUS_LABELS.get(status, status or 'Unknown'), STATUS_COLORS.get(status)) }}
+{% endmacro %}
+
+{% macro app_status_badge(status) %}
+ {{ _badge(APPLICATION_STATUS_LABELS.get(status, status or 'Unknown'), APPLICATION_STATUS_COLORS.get(status)) }}
+{% endmacro %}
+
+{% macro rec_badge(rec) %}
+ {% if rec and rec.split('--')[0].strip().lower() != 'n/a' %}
+ {% set main = rec.split('--')[0].strip() %}
+ {% set extra = rec.split('--', 1)[1].strip() if '--' in rec else '' %}
+ {{ _badge(main, REC_COLORS.get(main)) }}
+ {% if extra %}<span class="text-xs text-muted ml-1">{{ extra }}</span>{% endif %}
+ {% else %}
+ <span class="text-xs text-muted">-</span>
+ {% endif %}
+{% endmacro %}
+
+{% macro score_chip(score) %}
+ {% if score is not none %}
+ <span class="inline-flex items-center justify-center min-w-[2rem] h-6 px-1 rounded text-xs font-semibold tabular-nums
+ {{ 'bg-[rgb(var(--pd-ok)/0.15)] pd-ok ' if score >= 8
+ else 'bg-sky-500/15 text-sky-700 dark:text-sky-300' if score >= 6
+ else 'bg-surface2 text-muted' }}">{{ score }}</span>
+ {% else %}
+ <span class="text-muted">-</span>
+ {% endif %}
+{% endmacro %}
+
+{% macro page_header(title, subtitle='', back_href='', back_label='Back', link_href='', link_label='') %}
+ <header class="pd-page-head">
+ <div>
+ {% if back_href %}<a href="{{ back_href }}" class="pd-back">&#8592; {{ back_label }}</a>{% endif %}
+ <h1>{{ title }}</h1>
+ {% if link_href or subtitle %}
+ <p class="pd-sub">
+ {% if link_href %}<a href="{{ link_href }}" class="text-accent hover:underline">{{ link_label }}</a>{% if subtitle %} &middot; {% endif %}{% endif %}
+ {{ subtitle }}
+ </p>
+ {% endif %}
+ </div>
+ {% if caller %}<div class="pd-head-actions">{{ caller() }}</div>{% endif %}
+ </header>
+{% endmacro %}
+
+{% macro card(title='', subtitle='', padding='p-4') %}
+ <section class="bg-surface border border-line rounded-xl overflow-hidden">
+ {% if title or subtitle %}
+ <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-line">
+ <div>
+ {% if title %}<h2 class="font-semibold text-[0.98rem]">{{ title }}</h2>{% endif %}
+ {% if subtitle %}<p class="text-xs text-muted mt-0.5">{{ subtitle }}</p>{% endif %}
+ </div>
+ </div>
+ {% endif %}
+ <div class="{{ padding }}">{{ caller() }}</div>
+ </section>
+{% endmacro %}
+
+{% macro stat_tile(label, value, hint='', href='') %}
+ {% if href %}<a href="{{ href }}" class="pd-stat">
+ {% else %}<div class="pd-stat">{% endif %}
+ <div class="pd-stat-label">{{ label }}</div>
+ <div class="pd-stat-value">{{ value }}</div>
+ {% if hint %}<div class="pd-stat-hint">{{ hint }}</div>{% endif %}
+ {% if href %}</a>{% else %}</div>{% endif %}
+{% endmacro %}
+
+{% macro empty_state(message, hint='') %}
+ <div class="pd-empty" role="status">
+ <svg class="pd-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z" stroke-linejoin="round"/><path d="M4 7.5 12 11l8-3.5M12 11v9" stroke-linejoin="round"/></svg>
+ <p class="text-sm">{{ message }}</p>
+ {% if hint %}<p class="text-xs mt-1">{{ hint }}</p>{% endif %}
+ </div>
+{% endmacro %}

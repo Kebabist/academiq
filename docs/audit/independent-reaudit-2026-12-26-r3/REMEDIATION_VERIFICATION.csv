@@ -1,0 +1,29 @@
+finding_id,original_severity,prior_independent_verdict,current_verdict,remediation_claim_upheld,evidence,notes
+ACAD-01,P1,PARTIALLY FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json items 0-4, 7; item 1 shows new ORCID persisted",NEW-01 fixed (R-02); fixture precision unchanged
+ACAD-02,P1,VERIFIED FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json items 5-6, 8",NEW-17 fixed (R-17)
+ACAD-03,P1,VERIFIED FIXED,VERIFIED FIXED,YES,independent_tests_py311/312.log: 160 tests OK (skipped=7 live); compileall 3.11/3.12 exit 0; ruff exit 0,live smoke run separately 7/7
+ACAD-04,P2,PARTIALLY FIXED,VERIFIED FIXED,YES,discovery_harness_results.json items 10-11,NEW-18 fixed (R-18)
+ACAD-05,P2,VERIFIED FIXED,VERIFIED FIXED,YES,discovery_harness_results.json item 12,
+ACAD-06,P2,VERIFIED FIXED,VERIFIED FIXED,YES,discovery_harness_results.json item 13,stale 31-minute running row still not closed (low residual)
+ACAD-07,P2,PARTIALLY FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json items 9, 14-23; item 22 shows all URLs fetched; item 21 shows EURAXESS pages=2","NEW-02..06, NEW-19 fixed (R-03..R-07, R-20)"
+ACAD-08,P2,VERIFIED FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json item 22: partial, 304+500, all-304 completed",test extended with all-304 case
+ACAD-09,P2,VERIFIED FIXED,VERIFIED FIXED,YES,discovery_harness_results.json item 7; ops item 9 shows 6 unique Unicode-safe IDs,NEW-12 fixed (R-13)
+ACAD-10,P2,PARTIALLY FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 0 raises RuntimeError on missing ciphertext; abrupt_kill_probe.json: no plaintext left in destination,NEW-15 fixed (R-15); abrupt-kill residual R-16 now fixed
+ACAD-11,P2,PARTIALLY FIXED,VERIFIED FIXED (live Gmail unverified),YES,"ops_harness_results.json items 3-6: wrong sender rejected, cursor held on failure",NEW-07..09 fixed (R-08..R-10); live Gmail OAuth BLOCKED
+ACAD-12,P2,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 12,
+ACAD-13,P2,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 14; css_build1/2/repo sha256 ea9c61c9... match; live smoke 7/7,remote GitHub Actions UNVERIFIED
+ACAD-14,P2,PARTIALLY FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 13: interval 0 exits 2,NEW-16 fixed (R-19)
+ACAD-15,P3,VERIFIED FIXED,VERIFIED FIXED,YES,discovery_harness_results.json item 24,
+ACAD-16,P3,VERIFIED FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json items 18, 24",
+ACAD-17,P3,VERIFIED FIXED,VERIFIED FIXED,YES,discovery_harness_results.json item 24,
+ACAD-18,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 7; heuristic limitation remains accepted low risk,
+ACAD-19,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 10,
+ACAD-20,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 10,
+ACAD-21,P3,VERIFIED FIXED,VERIFIED FIXED,YES,"discovery_harness_results.json items 17, 19, 26",NEW-19 fixed (R-20)
+ACAD-22,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 11,
+ACAD-23,P3,PARTIALLY FIXED,VERIFIED FIXED,YES,dns_probe.json: 127.0.0.1.nip.io blocked; discovery_harness_results.json item 25 PASS,NEW-13 fixed (R-01)
+ACAD-24,P3,REGRESSION INTRODUCED,VERIFIED FIXED,YES,discovery_harness_results.json item 12: withdrawn accepted,NEW-14 fixed (R-14); raw FK default remains 0 (caveat)
+ACAD-25,P3,PARTIALLY FIXED,VERIFIED FIXED,YES,README.md titled Academiq with package/CLI naming sentence; test_acad25 passes,"product name Academiq, package profdash, CLI prof documented"
+ACAD-26,P3,ACCEPTED RISK PARTIALLY FIXED,VERIFIED FIXED (offline),YES,ops_harness_results.json items 4-10; 160 tests on 3.11 and 3.12,NEW-07..12 fixed; live Gmail and coverage tooling still unverified
+ACAD-27,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json item 12,
+ACAD-28,P3,VERIFIED FIXED,VERIFIED FIXED,YES,ops_harness_results.json items 1-2,

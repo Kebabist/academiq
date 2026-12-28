@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>{% block title %}Research workspace{% endblock %}</title>
+ <meta name="description" content="Local workspace for professor outreach, applications and scholarships.">
+ <meta name="color-scheme" content="light dark">
+ <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)">
+ <meta name="theme-color" content="#111517" media="(prefers-color-scheme: dark)">
+ <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23144e48'/%3E%3Cpath d='M9 22V10h6.5c3.6 0 6 2 6 5s-2.4 5-6 5H13v2zm4-5.5h2.2c1.6 0 2.6-.7 2.6-1.9s-1-1.9-2.6-1.9H13z' fill='%23fffefd'/%3E%3Cpath d='M22 22h2' stroke='%23e0a458' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+ <script>
+ (function () {
+ var saved = localStorage.getItem('darkMode');
+ if (saved === 'dark' || (saved === null && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+ document.documentElement.classList.add('dark');
+ }
+ })();
+ </script>
+ <link rel="stylesheet" href="/static/tailwind.css">
+ <link rel="stylesheet" href="/static/academiq.css">
+ <script src="/static/vendor/htmx.min.js"></script>
+ <script defer src="/static/vendor/alpine-cdn.min.js"></script>
+</head>
+<body class="bg-bg text-ink min-h-screen antialiased" x-data="{ open: false }">
+ <a class="skip-link" href="#main-content">Skip to main content</a>
+ <div id="htmx-indicator" class="htmx-indicator fixed top-0 left-0 right-0 h-0.5 bg-accent z-[60]"></div>
+
+ {% set nav_groups = [
+ ('Research', [('/', 'Overview'), ('/professors', 'Professors'), ('/universities', 'Universities'), ('/tiers', 'Tier board'), ('/map', 'Map'), ('/positions', 'Positions'), ('/deadlines', 'Deadlines'), ('/scholarships', 'Scholarships'), ('/internships', 'Internships'), ('/scholarship-links', 'Scholarship links')]),
+ ('Discovery', [('/discovery', 'Discovery center'), ('/discovery/queue', 'Review queue'), ('/discovery/sources', 'Sources and runs')]),
+ ('Applications', [('/applications', 'My applications'), ('/open-applications', 'Open applications'), ('/shortlist', 'Shortlist')]),
+ ('Outreach', [('/follow-ups', 'Follow-ups'), ('/confirmations', 'Confirmations'), ('/activity', 'Activity'), ('/pipeline-stats', 'Pipeline stats')]),
+ ] %}
+
+ {%- macro is_active(href) -%}
+ {%- if href == '/' -%}{{ request.url.path == '/' }}
+ {%- elif href == '/discovery' -%}{{ request.url.path == '/discovery' }}
+ {%- elif href == '/discovery/queue' -%}{{ request.url.path.startswith('/discovery/queue') or request.url.path.startswith('/discovery/candidate') }}
+ {%- elif href == '/discovery/sources' -%}{{ request.url.path.startswith('/discovery/sources') }}
+ {%- elif href == '/professors' -%}{{ request.url.path.startswith('/professors') or request.url.path.startswith('/professor/') }}
+ {%- elif href == '/universities' -%}{{ request.url.path.startswith('/universities') or request.url.path.startswith('/university/') or request.url.path.startswith('/country/') }}
+ {%- elif href == '/tiers' -%}{{ request.url.path.startswith('/tiers') }}
+ {%- else -%}{{ request.url.path.startswith(href) }}
+ {%- endif -%}
+ {%- endmacro -%}
+
+ <div class="pd-shell">
+ <aside class="pd-sidebar" aria-label="Workspace navigation">
+ <a href="/" class="pd-brand" aria-label="Research workspace home">
+ <span class="pd-brand-mark" aria-hidden="true">
+ <svg viewBox="0 0 32 32" fill="none"><rect x="5" y="6" width="22" height="20" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+ </span>
+ <span class="pd-brand-text">
+ <span class="pd-brand-name">Research</span>
+ <span class="pd-brand-sub">outreach workspace</span>
+ </span>
+ </a>
+ <nav aria-label="Main" class="pd-side-nav">
+ {% for group_label, links in nav_groups %}
+ <div class="pd-nav-group">
+ <div class="pd-nav-group-label">{{ group_label }}</div>
+ {% for href, label in links %}
+ <a href="{{ href }}" class="pd-nav-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>{{ label }}</a>
+ {% endfor %}
+ </div>
+ {% endfor %}
+ </nav>
+ <div class="pd-side-foot">Times shown in {{ display_tz_label() }}</div>
+ </aside>
+
+ <div class="pd-workspace">
+ <header class="pd-topbar">
+ <a href="/" class="pd-brand pd-brand-compact" aria-label="Research workspace home">
+ <span class="pd-brand-mark" aria-hidden="true">
+ <svg viewBox="0 0 32 32" fill="none"><rect x="5" y="6" width="22" height="20" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+ </span>
+ </a>
+
+ <form action="/search" method="get" role="search" class="pd-search hidden md:block">
+ <label for="global-search" class="sr-only">Search everything</label>
+ <svg class="pd-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.2"/><path d="M12.5 12.5 17 17" stroke-linecap="round"/></svg>
+ <input id="global-search" type="search" name="q" placeholder="Search professors, universities, scholarships" autocomplete="off">
+ </form>
+
+ <span class="flex-1 md:hidden"></span>
+
+ <button type="button" @click="$store.theme.toggle()" class="pd-icon-btn"
+ title="Toggle light or dark theme" aria-label="Toggle light or dark theme">
+ <svg x-show="$store.theme.isDark" x-cloak class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M16 12.6A7 7 0 0 1 7.4 4a7 7 0 1 0 8.6 8.6Z" stroke-linejoin="round"/></svg>
+ <svg x-show="!$store.theme.isDark" class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="3.2"/><path d="M10 2v1.6M10 16.4V18M2 10h1.6M16.4 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M15.7 4.3l-1.1 1.1M5.4 14.6l-1.1 1.1" stroke-linecap="round"/></svg>
+ </button>
+
+ <button type="button" @click="open = !open" class="pd-icon-btn" aria-label="Open navigation menu" :aria-expanded="open ? 'true' : 'false'" aria-controls="mobile-nav">
+ <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+ <path x-show="!open" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/>
+ <path x-show="open" x-cloak stroke-linecap="round" d="M6 6l12 12M6 18L18 6"/>
+ </svg>
+ </button>
+ </header>
+
+ <div id="mobile-nav" x-show="open" x-cloak @click.outside="open = false" @keydown.escape.window="open = false"
+ class="pd-mobile-nav">
+ <form action="/search" method="get" role="search" class="md:hidden pb-2">
+ <label for="mobile-search" class="sr-only">Search everything</label>
+ <input id="mobile-search" type="search" name="q" placeholder="Search everything" class="pd-input w-full">
+ </form>
+ {% for group_label, links in nav_groups %}
+ <div class="pd-mobile-group-label">{{ group_label }}</div>
+ {% for href, label in links %}
+ <a href="{{ href }}" class="pd-mobile-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>{{ label }}</a>
+ {% endfor %}
+ {% endfor %}
+ <div class="pd-mobile-foot">Times shown in {{ display_tz_label() }}</div>
+ </div>
+
+ {% set _hidden_countries = get_hidden_countries() %}
+ {% if _hidden_countries %}
+ {% set _showing = get_show_hidden() %}
+ <div class="pd-hidden-bar {{ 'is-active' if _showing }}">
+ <span class="{{ 'pd-hidden-flag' if _showing else 'pd-muted' }}">{{ 'Showing all rows' if _showing else 'Hidden countries:' }}</span>
+ {% for c in _hidden_countries %}
+ <button type="button" data-country="{{ c }}" onclick="removeHiddenCountry(this.dataset.country)" title="Stop hiding {{ c }}" class="pd-chip-btn">
+ {{ c }} <span aria-hidden="true">&times;</span><span class="sr-only">, remove</span>
+ </button>
+ {% endfor %}
+ <span class="flex-1"></span>
+ <button type="button" onclick="toggleShowHidden()" class="pd-chip-btn {{ 'is-primary' if _showing }}">
+ {{ 'Turn off' if _showing else 'Show hidden' }}
+ </button>
+ </div>
+ {% endif %}
+
+ <main id="main-content" class="pd-main">
+ {% block content %}{% endblock %}
+ </main>
+
+ <footer class="pd-footer">
+ <span>Research outreach workspace</span>
+ <span>Local data only. Times shown in {{ display_tz_label() }}.</span>
+ </footer>
+ </div>
+ </div>
+
+ <script>
+ async function hideCountry(name) {
+ name = (name || '').trim();
+ if (!name) return;
+ const current = {{ get_hidden_countries()|tojson }};
+ if (current.some(c => c.toLowerCase() === name.toLowerCase())) { location.reload(); return; }
+ await fetch('/settings/hidden-countries', {
+ method: 'POST',
+ headers: { 'Content-Type': 'application/json' },
+ body: JSON.stringify({ countries: [...current, name] }),
+ });
+ location.reload();
+ }
+ async function removeHiddenCountry(country) {
+ const current = {{ get_hidden_countries()|tojson }};
+ await fetch('/settings/hidden-countries', {
+ method: 'POST',
+ headers: { 'Content-Type': 'application/json' },
+ body: JSON.stringify({ countries: current.filter(c => c !== country) }),
+ });
+ location.reload();
+ }
+ async function toggleShowHidden() {
+ await fetch('/settings/hidden-countries', {
+ method: 'POST',
+ headers: { 'Content-Type': 'application/json' },
+ body: JSON.stringify({ show_hidden: {{ 'false' if get_show_hidden() else 'true' }} }),
+ });
+ location.reload();
+ }
+ document.addEventListener('submit', (e) => {
+ const form = e.target;
+ if (!(form instanceof HTMLFormElement)) return;
+ if (form.dataset.submitting === '1') { e.preventDefault(); return; }
+ form.dataset.submitting = '1';
+ const submitter = e.submitter;
+ if (submitter) setTimeout(() => { submitter.disabled = true; }, 0);
+ });
+ window.addEventListener('pageshow', () => {
+ document.querySelectorAll('form[data-submitting]').forEach((form) => {
+ delete form.dataset.submitting;
+ form.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = false; });
+ });
+ });
+ document.addEventListener('alpine:init', () => {
+ Alpine.store('theme', {
+ dark: document.documentElement.classList.contains('dark'),
+ get isDark() { return this.dark; },
+ toggle() {
+ this.dark = !this.dark;
+ document.documentElement.classList.toggle('dark', this.dark);
+ localStorage.setItem('darkMode', this.dark ? 'dark' : 'light');
+ },
+ });
+ });
+ </script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+
+# academiq local state (never commit your data or secrets)
+data/
+profile.toml
+*.sqlite
+*.sqlite-*
+*.sqlite.gz
+*.sqlite.gz.gpg
+*.gpg
+.env
+.env.*
+*token*
+.config/
+backups/
+exports/
+
+# tooling
+.DS_Store
+node_modules/
+
+# installed AI skills (project-local, not part of the app)
+.agents/
+.claude/
+skills-lock.json

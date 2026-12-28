@@ -1,0 +1,171 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header, empty_state with context %}
+{% from "_sch_macros.html" import vbadge, sbadge, fbadge, alert with context %}
+
+{% block title %}Scholarships & Funding · Research workspace{% endblock %}
+
+{% block content %}
+{% call page_header("Scholarships & Funding", stats.total ~ " active opportunities · " ~ stats.open ~ " open or in progress") %}
+ <a href="/scholarships/new" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90 inline-flex items-center">+ New scholarship</a>
+ <form method="post" action="/scholarships/export" class="inline">
+ <button type="submit" class="h-9 px-3 rounded-lg border border-line bg-surface text-sm hover:border-accent/60">Export database</button>
+ </form>
+{% endcall %}
+
+{{ alert(error, false, exported) }}
+
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Active</div>
+ <div class="text-2xl font-semibold">{{ stats.total }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted" title="Legacy record-level label. Claim verification is shown per claim on System Integrity and each scholarship.">Legacy verified</div>
+ <div class="text-2xl font-semibold pd-ok">{{ stats.verified }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Conditional</div>
+ <div class="text-2xl font-semibold pd-warn">{{ stats.conditional }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Open / in progress</div>
+ <div class="text-2xl font-semibold text-sky-500">{{ stats.open }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Docs done</div>
+ <div class="text-2xl font-semibold">{{ stats.docs_done }} <span class="text-sm text-muted font-normal">/ {{ stats.docs_total }}</span></div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Professor links</div>
+ <div class="text-2xl font-semibold">{{ stats.professor_links }}</div>
+ </div>
+</div>
+
+<form method="get" action="/scholarships" class="bg-surface border border-line rounded-xl p-3 mb-4">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ <input type="search" name="search" value="{{ search }}" placeholder="Search ID, name, university, country…" aria-label="Search scholarships"
+ class="h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40">
+ <select name="country" aria-label="Filter by country" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All countries</option>
+ {% for v in options.country %}<option value="{{ v }}" {{ 'selected' if filters.get('country') == v }}>{{ v }}</option>{% endfor %}
+ </select>
+ <select name="verification" aria-label="Filter by verification state" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All verification states</option>
+ {% for v in options.verification_status %}<option value="{{ v }}" {{ 'selected' if filters.get('verification') == v }}>{{ VERIFICATION_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="status" aria-label="Filter by application state" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All application states</option>
+ {% for v in options.application_status %}<option value="{{ v }}" {{ 'selected' if filters.get('status') == v }}>{{ SCH_STATUS_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="funding" aria-label="Filter by funding level" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All funding levels</option>
+ {% for v in options.funding_level %}<option value="{{ v }}" {{ 'selected' if filters.get('funding') == v }}>{{ FUNDING_LEVEL_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="eligibility" aria-label="Filter by eligibility state" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All eligibility states</option>
+ {% for v in options.eligibility_status %}<option value="{{ v }}" {{ 'selected' if filters.get('eligibility') == v }}>{{ ELIGIBILITY_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="category" aria-label="Filter by funding category" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All categories</option>
+ {% for v in options.funding_category %}<option value="{{ v }}" {{ 'selected' if filters.get('category') == v }}>{{ FUNDING_CATEGORY_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="sort" aria-label="Sort scholarships" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">Sort: action order</option>
+ {% for v, label in [('deadline','Next deadline'), ('name','Name'), ('country','Country'), ('verification','Verification'), ('status','Status'), ('funding','Funding level'), ('priority','Priority'), ('id','ID')] %}
+ <option value="{{ v }}" {{ 'selected' if sort == v }}>{{ label }}</option>
+ {% endfor %}
+ </select>
+ <div class="flex flex-wrap items-center gap-2">
+ <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+ <input type="checkbox" name="actionable" value="1" aria-label="Actionable only" {{ 'checked' if filters.get('actionable') == '1' }} class="rounded border-line text-accent focus:ring-accent/50"> actionable only
+ </label>
+ <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+ <input type="checkbox" name="has_docs" value="1" aria-label="Missing docs" {{ 'checked' if filters.get('has_docs') == '1' }} class="rounded border-line text-accent focus:ring-accent/50"> missing docs
+ </label>
+ <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+ <input type="checkbox" name="archived" value="1" aria-label="Archived only" {{ 'checked' if filters.get('archived') == '1' }} class="rounded border-line text-accent focus:ring-accent/50"> archived only
+ </label>
+ <select name="direction" aria-label="Sort direction" class="h-9 px-2 rounded-lg border border-line bg-surface text-sm text-ink">
+ <option value="asc" {{ 'selected' if direction != 'desc' }}>Asc</option>
+ <option value="desc" {{ 'selected' if direction == 'desc' }}>Desc</option>
+ </select>
+ <button type="submit" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Apply</button>
+ <a href="/scholarships" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>
+ </div>
+ </div>
+</form>
+
+{% if rows %}
+<p class="sm:hidden text-xs text-muted mb-1.5">Swipe the table sideways to see funding, status, deadlines and actions.</p>
+<div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table" tabindex="0" role="region" aria-label="Scholarships table, scrollable">
+ <table class="w-full text-sm min-w-[64rem]">
+ <caption class="sr-only">Scholarships and funding opportunities</caption>
+ <thead>
+ <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
+ <th class="px-3 py-2">ID</th>
+ <th class="px-3 py-2">Scholarship</th>
+ <th class="px-3 py-2">Country</th>
+ <th class="px-3 py-2">Funding</th>
+ <th class="px-3 py-2">Verification</th>
+ <th class="px-3 py-2">Status</th>
+ <th class="px-3 py-2">Next deadline</th>
+ <th class="px-3 py-2">Docs</th>
+ <th class="px-3 py-2">Profs</th>
+ <th class="px-3 py-2 text-right">Actions</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for r in rows %}
+ {% set dd = r.next_deadline|days_until %}
+ <tr class="border-b border-line last:border-0 hover:bg-surface2/40 align-top {{ 'opacity-60' if r.archived }}">
+ <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
+ <a href="/scholarships/{{ r.id|urlencode }}" class="text-accent hover:underline">{{ r.id }}</a>
+ </td>
+ <td class="px-3 py-2 max-w-[22rem]">
+ <a href="/scholarships/{{ r.id|urlencode }}" class="font-medium hover:text-accent break-words">{{ r.name }}</a>
+ {% if r.university %}<div class="text-xs text-muted break-words">{{ r.university }}</div>{% endif %}
+ </td>
+ <td class="px-3 py-2 text-xs text-muted max-w-[11rem] break-words">{{ r.country or '-' }}</td>
+ <td class="px-3 py-2 whitespace-nowrap">
+ {{ fbadge(r.funding_level) }}
+ <div class="text-xs text-muted mt-1">{{ FUNDING_CATEGORY_LABELS.get(r.funding_category, r.funding_category or '') }}</div>
+ </td>
+ <td class="px-3 py-2 whitespace-nowrap">{{ vbadge(r.verification_status) }}</td>
+ <td class="px-3 py-2 whitespace-nowrap">{{ sbadge(r.application_status) }}</td>
+ <td class="px-3 py-2 whitespace-nowrap text-xs">
+ {% if r.next_deadline %}
+ <span class="tabular-nums">{{ r.next_deadline }}</span>
+ {% if dd is not none and dd >= 0 %}
+ <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium
+ {{ 'bg-[rgb(var(--pd-danger)/0.12)] pd-danger ' if dd <= 7
+ else 'bg-[rgb(var(--pd-warn)/0.12)] pd-warn ' if dd <= 30
+ else 'bg-surface2 text-muted' }}">{{ dd }}d</span>
+ {% endif %}
+ {% else %}<span class="text-muted">-</span>{% endif %}
+ </td>
+ <td class="px-3 py-2 whitespace-nowrap text-xs">
+ {% if r.docs_total %}
+ <span class="tabular-nums">{{ r.docs_done }}/{{ r.docs_total }}</span>
+ <div class="h-1.5 w-16 rounded-full bg-surface2 overflow-hidden mt-1">
+ <div class="h-full bg-accent" style="width: {{ (100 * r.docs_done / r.docs_total)|round(0, 'floor') }}%"></div>
+ </div>
+ {% else %}<span class="text-muted">-</span>{% endif %}
+ </td>
+ <td class="px-3 py-2 text-xs tabular-nums">{{ r.professor_count }}</td>
+ <td class="px-3 py-2 whitespace-nowrap text-right">
+ <a href="/scholarships/{{ r.id|urlencode }}" class="text-xs text-accent hover:underline">Open</a>
+ <form method="post" action="/scholarships/{{ r.id|urlencode }}/archive" class="inline">
+ <input type="hidden" name="archived" value="{{ '0' if r.archived else '1' }}">
+ <input type="hidden" name="next" value="{{ request.url.path ~ ('?' ~ request.url.query if request.url.query else '') }}">
+ <button type="submit" class="text-xs text-muted hover:text-ink underline underline-offset-2 ml-2">{{ 'Restore' if r.archived else 'Archive' }}</button>
+ </form>
+ </td>
+ </tr>
+ {% endfor %}
+ </tbody>
+ </table>
+</div>
+{% else %}
+ {{ empty_state("No scholarships match these filters.", "Try clearing the filters or add a new scholarship.") }}
+{% endif %}
+{% endblock %}

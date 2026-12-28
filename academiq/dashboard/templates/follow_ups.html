@@ -1,0 +1,96 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header, card, empty_state, status_badge with context %}
+
+{% block title %}Follow-ups · Research workspace{% endblock %}
+
+{% block content %}
+{{ page_header("Follow-ups", "Unanswered outreach and scheduled next actions") }}
+
+<div class="flex items-center gap-2 mb-4 text-sm">
+ <span class="text-muted">Unanswered overdue after</span>
+ {% for d in [14, 21, 30] %}
+ <a href="/follow-ups?days={{ d }}"
+ class="px-3 h-7 inline-flex items-center rounded-full border text-xs font-medium transition-colors
+ {{ 'bg-accent/10 border-accent/40 text-accent' if days == d
+ else 'border-line text-muted hover:text-ink hover:bg-surface2' }}">{{ d }}d</a>
+ {% endfor %}
+</div>
+
+<div class="space-y-4">
+ {% call card("Due now", overdue|length ~ " follow-up(s) or scheduled action(s)") %}
+ {% if overdue %}
+ <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
+ <table class="w-full text-sm min-w-[48rem]">
+ <thead>
+ <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
+ <th class="px-4 py-2">Professor</th>
+ <th class="px-4 py-2">University</th>
+ <th class="px-4 py-2 hidden md:table-cell">Email</th>
+ <th class="px-4 py-2 hidden lg:table-cell">Last sent</th>
+ <th class="px-4 py-2 text-right">Contact / action</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for p in overdue %}
+ <tr class="border-b border-line hover:bg-surface2/50">
+ <td class="px-4 py-2"><a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a><div class="mt-1">{{ status_badge(p.status) }}</div>{% if p.notes %}<details class="mt-2 text-xs text-muted max-w-md"><summary class="cursor-pointer">Context / next step</summary><p class="whitespace-pre-wrap mt-1">{{ p.notes }}</p></details>{% endif %}</td>
+ <td class="px-4 py-2 text-muted max-w-[16rem]"><span class="truncate block">{{ p.university }}</span></td>
+ <td class="px-4 py-2 hidden md:table-cell">
+ {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="text-xs text-accent hover:underline">{{ p.email }}</a>{% else %}<span class="text-xs text-muted">{{ p.email }}</span>{% endif %}{% else %}<span class="text-muted">&mdash;</span>{% endif %}
+ </td>
+ <td class="px-4 py-2 hidden lg:table-cell text-xs text-muted tabular-nums whitespace-nowrap">{{ p.last_contacted_at|local_ts }}</td>
+ <td class="px-4 py-2 text-right">
+ <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[rgb(var(--pd-danger)/0.12)] pd-danger tabular-nums">
+ {% if p.next_action_at %}Next action: {{ p.next_action_at[:10] }}{% elif p.status == "needs_follow_up" %}Action needed{% elif p.days_waiting is not none %}{{ p.days_waiting }}d since sent{% else %}Date unknown{% endif %}
+ </span>
+ </td>
+ </tr>
+ {% endfor %}
+ </tbody>
+ </table>
+ </div>
+ {% else %}
+ {{ empty_state("Nothing due; unanswered threshold " ~ days ~ "-day threshold") }}
+ {% endif %}
+ {% endcall %}
+
+ {% call card("Waiting / scheduled", waiting|length ~ " not yet due (or no contact date recorded)") %}
+ {% if waiting %}
+ <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
+ <table class="w-full text-sm min-w-[48rem]">
+ <thead>
+ <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
+ <th class="px-4 py-2">Professor</th>
+ <th class="px-4 py-2">University</th>
+ <th class="px-4 py-2 hidden md:table-cell">Email</th>
+ <th class="px-4 py-2 hidden lg:table-cell">Last sent</th>
+ <th class="px-4 py-2 text-right">Contact / action</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for p in waiting %}
+ <tr class="border-b border-line hover:bg-surface2/50">
+ <td class="px-4 py-2"><a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a><div class="mt-1">{{ status_badge(p.status) }}</div>{% if p.notes %}<details class="mt-2 text-xs text-muted max-w-md"><summary class="cursor-pointer">Context / next step</summary><p class="whitespace-pre-wrap mt-1">{{ p.notes }}</p></details>{% endif %}</td>
+ <td class="px-4 py-2 text-muted max-w-[16rem]"><span class="truncate block">{{ p.university }}</span></td>
+ <td class="px-4 py-2 hidden md:table-cell">
+ {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="text-xs text-accent hover:underline">{{ p.email }}</a>{% else %}<span class="text-xs text-muted">{{ p.email }}</span>{% endif %}{% else %}<span class="text-muted">&mdash;</span>{% endif %}
+ </td>
+ <td class="px-4 py-2 hidden lg:table-cell text-xs text-muted tabular-nums whitespace-nowrap">{{ p.last_contacted_at|local_ts if p.last_contacted_at else 'unknown' }}</td>
+ <td class="px-4 py-2 text-right">
+ {% if p.days_waiting is not none or p.next_action_at %}
+ <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-surface2 text-muted tabular-nums">{% if p.next_action_at %}Next action: {{ p.next_action_at[:10] }}{% elif p.status == "needs_follow_up" %}Action needed{% elif p.days_waiting is not none %}{{ p.days_waiting }}d since sent{% else %}Date unknown{% endif %}</span>
+ {% else %}
+ <span class="text-xs text-muted">&mdash;</span>
+ {% endif %}
+ </td>
+ </tr>
+ {% endfor %}
+ </tbody>
+ </table>
+ </div>
+ {% else %}
+ {{ empty_state("No pending outreach or scheduled actions") }}
+ {% endif %}
+ {% endcall %}
+</div>
+{% endblock %}

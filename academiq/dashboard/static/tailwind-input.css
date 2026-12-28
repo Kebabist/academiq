@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design tokens. Values are RGB triplets so Tailwind alpha modifiers keep working.
+   Light is the default theme; dark follows the stored preference. */
+:root {
+  --c-bg: 244 242 236;
+  --c-surface: 255 255 253;
+  --c-surface-2: 235 232 223;
+  --c-line: 205 199 186;
+  --c-ink: 28 36 44;
+  --c-muted: 84 94 102;
+  --c-accent: 20 78 72;
+}
+.dark {
+  --c-bg: 17 21 23;
+  --c-surface: 24 29 32;
+  --c-surface-2: 33 40 43;
+  --c-line: 58 68 72;
+  --c-ink: 233 233 226;
+  --c-muted: 168 178 179;
+  --c-accent: 126 199 184;
+}
+[x-cloak] { display: none !important; }
+.htmx-indicator { opacity: 0; transition: opacity 150ms ease-in; pointer-events: none; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+[type='checkbox'] { color-scheme: light dark; }
+::selection { background: rgb(var(--c-accent) / 0.28); }
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }

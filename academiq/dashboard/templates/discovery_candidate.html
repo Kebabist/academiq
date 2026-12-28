@@ -1,0 +1,140 @@
+{% extends "_base.html" %}
+{% block title %}Candidate #{{ c.id }} · Review queue{% endblock %}
+{% block content %}
+<div class="mb-3"><a href="/discovery/queue" class="pd-back">&#8592; Back to review queue</a></div>
+{% if error %}<div class="pd-banner pd-banner-error" role="alert">{{ error }}</div>{% endif %}
+{% if saved %}<div class="pd-banner pd-banner-ok" role="status">Changes saved.</div>{% endif %}
+
+<div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+ <div class="max-w-3xl">
+ <div class="pd-kicker">{{ entity_labels.get(c.entity_type, c.entity_type) }} &middot; {{ track_labels.get(c.degree_track, c.degree_track or 'unknown') }} &middot; candidate #{{ c.id }}</div>
+ <h1 class="break-words">{{ c.name }}</h1>
+ <div class="text-sm text-muted mt-1">{{ c.university or c.organization or '' }}{% if c.country %} · {{ c.country }}{% endif %}</div>
+ </div>
+ <span class="px-2 py-1 rounded-lg border border-line bg-surface2 text-sm">{{ status_labels.get(c.review_status, c.review_status) }}</span>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+ <div class="lg:col-span-2 space-y-4">
+ <div class="bg-surface border border-line rounded-xl p-4 text-sm space-y-2">
+ <div><span class="text-muted">Source:</span> {{ c.source_id }} - <span class="text-muted">{{ c.source.organization if c.source else '' }}</span>{% if c.source and c.source.website %}{% set _sw = c.source.website|safe_href %}{% if _sw %} · <a class="text-accent hover:underline" href="{{ _sw }}" target="_blank" rel="noopener noreferrer">source site</a>{% endif %}{% endif %}</div>
+ <div><span class="text-muted">Discovered:</span> {{ c.discovered_at }} · <span class="text-muted">Updated:</span> {{ c.updated_at }} · <span class="text-muted">External ID:</span> <span class="font-mono text-xs">{{ c.external_id }}</span></div>
+ <div><span class="text-muted">Original URL:</span> {% set _curl = c.url|safe_href %}{% if _curl %}<a class="text-accent hover:underline break-all" href="{{ _curl }}" target="_blank" rel="noopener noreferrer">{{ c.url }}</a>{% else %}-{% endif %}</div>
+ <div><span class="text-muted">Confidence (source record):</span> {{ c.confidence }}</div>
+ {% if c.summary %}<div class="pt-2 border-t border-line whitespace-pre-wrap break-words">{{ c.summary }}</div>{% endif %}
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="mb-2">Claims and evidence <span class="text-xs font-normal pd-warn">All unverified until a reviewer confirms</span></h2>
+ {% if c.claim_rows %}
+ <div class="space-y-2 text-sm">
+ {% for cl in c.claim_rows %}
+ <div class="rounded-lg border border-line p-2">
+ <div class="pd-kicker">{{ cl.field_name }} &middot; {{ cl.verification_status }} &middot; {{ cl.access_date or '' }}</div>
+ <div class="font-medium break-words">{{ cl.claim_text }}</div>
+ {% if cl.excerpt %}<blockquote class="mt-1 text-xs text-muted border-l-2 border-line pl-2 whitespace-pre-wrap break-words">{{ cl.excerpt[:500] }}</blockquote>{% endif %}
+ {% if cl.source_url %}{% set _clu = cl.source_url|safe_href %}{% if _clu %}<a class="text-xs text-accent hover:underline break-all" href="{{ _clu }}" target="_blank" rel="noopener noreferrer">{{ cl.source_url }}</a>{% endif %}{% endif %}
+ </div>
+ {% endfor %}
+ </div>
+ {% else %}<p class="text-sm text-muted">No claim rows recorded.</p>{% endif %}
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold mb-2">Relevance dimensions <span class="text-xs font-normal text-muted">(missing data stays blank, not zero)</span></h2>
+ {% set dims = (c.relevance or {}).dimensions or {} %}
+ <div class="space-y-1 text-sm">
+ {% for key, d in dims.items() %}
+ <div class="flex flex-wrap gap-2"><span class="font-medium min-w-[14rem]">{{ key.replace('_', ' ') }}</span><span class="{{ 'text-muted' if d.score is none else 'text-accent' }} font-mono">{{ 'unknown' if d.score is none else d.score }}</span><span class="text-xs text-muted flex-1">{{ d.reason }}</span></div>
+ {% endfor %}
+ </div>
+ {% set rel = c.relevance or {} %}
+ {% if rel.mandatory_restriction %}<div class="mt-3 rounded-lg border border-[rgb(var(--pd-danger)/0.4)] bg-[rgb(var(--pd-danger)/0.1)] p-2 text-sm pd-danger">Mandatory restriction signal: {{ rel.mandatory_restriction_reason }}</div>{% endif %}
+ {% if rel.deadline_signals %}<div class="mt-3 text-xs text-muted">Deadline signals (unconfirmed): {% for d in rel.deadline_signals %}{{ d.date }} {{ d.time or '' }} {{ d.timezone or 'timezone unknown' }}{% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
+ {% if rel.funding_signals and rel.funding_signals.components %}<div class="mt-1 text-xs text-muted">Funding signals: {% for f in rel.funding_signals.components %}{{ f.label }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4 text-xs">
+ <h2 class="font-semibold text-sm mb-2">Raw extracted payload</h2>
+ <pre class="overflow-x-auto whitespace-pre-wrap break-words text-muted">{{ c.payload|tojson(indent=2) }}</pre>
+ </div>
+ </div>
+
+ <div class="space-y-4">
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold mb-2">Duplicate / identity check</h2>
+ {% if c.match_confidence == 'new' %}
+ <p class="text-sm text-muted">No existing or staged match found.</p>
+ {% else %}
+ <div class="text-sm space-y-1">
+ <div><span class="text-muted">Outcome:</span> <span class="{{ 'pd-ok' if c.match_confidence == 'confident' else 'pd-warn' }} font-medium">{{ c.match_confidence }}</span></div>
+ {% if c.matched_entity_id %}<div><span class="text-muted">Existing record:</span> {{ c.matched_entity_type }}: <span class="font-mono text-xs">{{ c.matched_entity_id }}</span></div>{% endif %}
+ {% if c.duplicate_of %}<div><span class="text-muted">Duplicate of candidate:</span> <a class="text-accent hover:underline" href="/discovery/candidate/{{ c.duplicate_of }}">#{{ c.duplicate_of }}</a></div>{% endif %}
+ <div class="text-xs text-muted">{{ c.match_reason }}</div>
+ {% if c.matched_entity_type == 'professor' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/professor/{{ c.matched_entity_id|urlencode }}">Open existing professor page</a>{% endif %}
+ {% if c.matched_entity_type == 'scholarship' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/scholarships/{{ c.matched_entity_id|urlencode }}">Open existing scholarship</a>{% endif %}
+ </div>
+ {% endif %}
+ {% if c.promoted_entity_id %}<div class="mt-3 rounded-lg border border-[rgb(var(--pd-ok)/0.4)] bg-[rgb(var(--pd-ok)/0.1)] p-2 text-sm"><span class="text-muted">Promoted / linked record:</span> <span class="font-mono">{{ c.promoted_entity_id }}</span></div>{% endif %}
+ {% if c.reviewer or c.reviewed_at %}<div class="mt-2 text-xs text-muted">Last review: {{ c.reviewer or '' }} {{ c.reviewed_at or '' }}</div>{% endif %}
+ {% if c.notes %}<div class="mt-2 text-xs text-muted whitespace-pre-wrap">Notes: {{ c.notes }}</div>{% endif %}
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4 space-y-3">
+ <h2>Review actions</h2>
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action" class="space-y-2">
+ <input type="hidden" name="action" value="approve">
+ <input name="note" aria-label="Review note" placeholder="Review note (optional)" class="w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm">
+ <button type="submit" class="pd-btn pd-btn-ok w-full">Approve and promote to database</button>
+ <p class="text-xs text-muted">Creates a new operational record, or links to the confident existing match. Nothing is verified automatically.</p>
+ </form>
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action" class="space-y-2 border-t border-line pt-3">
+ <input type="hidden" name="action" value="merge">
+ <input name="merge_target" aria-label="Merge target record ID" placeholder="Existing record ID to merge/link" class="w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm" value="{{ c.matched_entity_id or '' }}">
+ <input name="note" aria-label="Merge note" placeholder="Merge note" class="w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm">
+ <button type="submit" class="pd-btn w-full">Merge with existing entity</button>
+ </form>
+ <div class="flex flex-wrap gap-2 border-t border-line pt-3">
+ {% for act, label in [('reject','Reject'),('request_evidence','Request evidence'),('defer','Defer'),('recheck','Recheck source'),('mark_duplicate','Mark duplicate')] %}
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action">
+ <input type="hidden" name="action" value="{{ act }}">
+ {% if act == 'mark_duplicate' and c.duplicate_of %}<input type="hidden" name="duplicate_of" value="{{ c.duplicate_of }}">{% endif %}
+ <button type="submit" class="pd-btn pd-btn-sm">{{ label }}</button>
+ </form>
+ {% endfor %}
+ </div>
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold mb-2">Edit extracted information</h2>
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action" class="space-y-2 text-sm">
+ <input type="hidden" name="action" value="edit">
+ <label class="block text-xs text-muted">Name<input name="name" value="{{ c.name or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">University / organization<input name="university" value="{{ c.university or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">Organization<input name="organization" value="{{ c.organization or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">Degree track
+ <select name="degree_track" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm">
+ {% for t in track_options %}<option value="{{ t }}" {{ 'selected' if (c.degree_track or 'unknown') == t }}>{{ track_labels.get(t, t) }}</option>{% endfor %}
+ </select>
+ </label>
+ <label class="block text-xs text-muted">Country<input name="country" value="{{ c.country or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">URL<input name="url" value="{{ c.url or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">Summary<textarea name="summary" rows="3" class="mt-1 w-full px-3 py-2 rounded-lg bg-surface2/50 border border-line text-sm">{{ c.summary or '' }}</textarea></label>
+ <label class="block text-xs text-muted">Notes<textarea name="notes" rows="2" class="mt-1 w-full px-3 py-2 rounded-lg bg-surface2/50 border border-line text-sm">{{ c.notes or '' }}</textarea></label>
+ <button type="submit" class="pd-btn">Save edits</button>
+ </form>
+ </div>
+
+ <div class="bg-surface border border-line rounded-xl p-4">
+ <h2 class="font-semibold mb-2">Review history</h2>
+ {% if c.history %}
+ <div class="space-y-2 text-xs">
+ {% for h in c.history %}
+ <div class="border-b border-line last:border-0 pb-1"><span class="font-medium">{{ h.action }}</span> {{ h.old_status }} → {{ h.new_status }} <span class="text-muted">· {{ h.reviewer }} · {{ h.at }}</span>{% if h.note %}<div class="text-muted">{{ h.note }}</div>{% endif %}</div>
+ {% endfor %}
+ </div>
+ {% else %}<p class="text-sm text-muted">No review actions yet.</p>{% endif %}
+ </div>
+ </div>
+</div>
+{% endblock %}

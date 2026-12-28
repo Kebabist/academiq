@@ -1,0 +1,15 @@
+{
+  "backup_path": "<USER_TEMP_DIRECTORY>\\profdash-real-gpg-redacted\\backups\\profdash-20261226-025029-546959.sqlite.gz.gpg",
+  "backup_exists": true,
+  "backup_size_bytes": 10396,
+  "backup_suffix": ".gpg",
+  "restored_path": "<USER_TEMP_DIRECTORY>\\profdash-real-gpg-redacted\\restored.sqlite",
+  "restored_exists": true,
+  "integrity_check": "ok",
+  "restored_rows": [
+    [
+      "Ada"
+    ]
+  ],
+  "flow_ok": true
+}

@@ -1,0 +1,92 @@
+{% from "_macros.html" import empty_state, rec_badge with context %}
+{% if rows %}
+<div class="md:hidden space-y-2">
+ {% for r in rows %}
+ <article class="border border-line rounded-xl bg-surface p-3 space-y-2" data-prof-card="{{ r.id }}">
+ <div class="flex items-start gap-2">
+ <input type="checkbox" value="{{ r.id }}" data-rid="{{ r.id }}" aria-label="Select {{ r.professor }}"
+ class="mt-1 rounded border-line text-accent focus:ring-accent/50"
+ :checked="$store.bulk.ids.includes($el.dataset.rid)"
+ @change="$store.bulk.toggle($el.dataset.rid)">
+ <div class="min-w-0 flex-1">
+ <a href="/professor/{{ r.id }}" class="font-medium hover:text-accent block truncate">{{ r.professor }}</a>
+ <div class="text-xs text-muted truncate">{{ r.university }}</div>
+ </div>
+ <select name="status" aria-label="Status for {{ r.professor }}"
+ class="max-w-[9rem] text-xs rounded-md border border-line bg-surface px-1.5 py-1
+ hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40"
+ data-refresh-status
+ hx-post="/professor/{{ r.id }}/status" hx-swap="none"
+ hx-trigger="change">
+ {% for s in STATUS_TAXONOMY %}
+ <option value="{{ s }}" {{ 'selected' if r.status == s }}>{{ STATUS_LABELS.get(s, s) }}</option>
+ {% endfor %}
+ </select>
+ </div>
+ <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+ <div><dt class="text-muted">Country</dt><dd class="whitespace-nowrap">{{ r.location_country or '-' }}</dd></div>
+ <div><dt class="text-muted">Tier</dt><dd class="whitespace-nowrap">{{ r.fit_tier or '-' }}{% if r.stage and r.stage != 'deep_reviewed' %} · {{ STAGE_LABELS.get(r.stage, r.stage) }}{% endif %}</dd></div>
+ <div><dt class="text-muted">PhD</dt><dd>{{ rec_badge(r.phd_recommendation) }} <span class="tabular-nums">{{ r.final_score_phd if r.final_score_phd is not none else '-' }}</span></dd></div>
+ <div><dt class="text-muted">Masters</dt><dd>{{ rec_badge(r.masters_recommendation) }} <span class="tabular-nums">{{ r.final_score_masters if r.final_score_masters is not none else '-' }}</span></dd></div>
+ </dl>
+ </article>
+ {% endfor %}
+</div>
+<div class="hidden md:block overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Professors table, scrollable">
+ <table class="w-full text-sm min-w-[64rem]">
+ <caption class="sr-only">Professors, universities, scores and outreach status</caption>
+ <thead>
+ <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
+ <th class="px-2 sm:px-3 py-2 w-8">
+ <input type="checkbox" aria-label="Select all on page"
+ class="rounded border-line text-accent focus:ring-accent/50"
+ :checked="$store.bulk.allOnPage"
+ @change="$store.bulk.togglePage(JSON.parse($el.closest('table').querySelector('tbody').dataset.pageIds).map(String), $event.target.checked)">
+ </th>
+ {% for col in ['professor','university','location_country','fit_tier','phd_recommendation','final_score_phd','masters_recommendation','final_score_masters','status'] %}
+ {% set ndir = 'desc' if (params.sort == col and params.direction == 'asc') else 'asc' %}
+ <th class="px-3 py-2 whitespace-nowrap select-none" {% if params.sort == col %}aria-sort="{{ 'ascending' if params.direction == 'asc' else 'descending' }}"{% endif %}>
+ <a href="/professors?{{ qs(sort=col, direction=ndir, page=1) }}"
+ hx-get="/table-rows?{{ qs(sort=col, direction=ndir, page=1) }}"
+ hx-target="#table-region" hx-swap="outerHTML"
+ hx-push-url="{{ '/professors?' ~ qs(sort=col, direction=ndir, page=1) }}"
+ class="inline-flex items-center gap-1 hover:text-ink {{ 'text-accent font-semibold' if params.sort == col }}">
+ {{ COLUMN_LABELS.get(col, col|title) }}
+ {% if params.sort == col %}<span>{{ '↓' if ndir == 'asc' else '↑' }}</span>{% endif %}
+ </a>
+ </th>
+ {% endfor %}
+ </tr>
+ </thead>
+ <tbody data-page-ids='{{ rows|map(attribute="id")|list|tojson }}'>
+ {% for r in rows %}
+ {% include "_row.html" %}
+ {% endfor %}
+ </tbody>
+ </table>
+</div>
+{% else %}
+ {{ empty_state("No professors match your filters", "Try clearing the search or filters") }}
+{% endif %}
+
+<div class="flex items-center justify-between mt-3 text-sm">
+ <span class="text-muted">{{ total }} result{{ 's' if total != 1 }} &middot; page {{ params.page }} of {{ pages }}</span>
+ <div class="flex items-center gap-1">
+ {% set prev_qs = qs(page=params.page - 1) if params.page > 1 else none %}
+ {% set next_qs = qs(page=params.page + 1) if params.page < pages else none %}
+ {% if prev_qs %}
+ <a href="/professors?{{ prev_qs }}" hx-get="/table-rows?{{ prev_qs }}" hx-target="#table-region"
+ hx-swap="outerHTML" hx-push-url="/professors?{{ prev_qs }}"
+ class="px-3 py-1.5 rounded-lg border border-line hover:bg-surface2">&larr; Prev</a>
+ {% else %}
+ <span class="px-3 py-1.5 rounded-lg border border-line opacity-40 cursor-not-allowed">&larr; Prev</span>
+ {% endif %}
+ {% if next_qs %}
+ <a href="/professors?{{ next_qs }}" hx-get="/table-rows?{{ next_qs }}" hx-target="#table-region"
+ hx-swap="outerHTML" hx-push-url="/professors?{{ next_qs }}"
+ class="px-3 py-1.5 rounded-lg border border-line hover:bg-surface2">Next</a>
+ {% else %}
+ <span class="px-3 py-1.5 rounded-lg border border-line opacity-40 cursor-not-allowed">Next</span>
+ {% endif %}
+ </div>
+</div>

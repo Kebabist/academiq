@@ -1,0 +1,19 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header with context %}
+{% from "_sch_macros.html" import field, area, select, alert with context %}
+
+{% block title %}New internship · Research workspace{% endblock %}
+
+{% block content %}
+{{ page_header("New internship", "Stored in the SQLite internships table", back_href="/internships", back_label="Internships") }}
+{{ alert(error) }}
+<form method="post" action="/internships/create" class="space-y-4 max-w-5xl">
+ <input type="hidden" name="submission_token" value="{{ submission_token or '' }}">
+ {% set v = values %}
+ {% include "_internship_fields.html" %}
+ <div class="flex flex-wrap items-center gap-2">
+ <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Create internship</button>
+ <a href="/internships" class="h-9 px-3 rounded-lg border border-line text-sm inline-flex items-center">Cancel</a>
+ </div>
+</form>
+{% endblock %}

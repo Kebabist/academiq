@@ -1,0 +1,70 @@
+{#- Shared components for the SQLite-backed scholarship / internship pages. -#}
+
+{% macro vbadge(v) -%}
+<span class="pd-badge whitespace-nowrap {{ VERIFICATION_COLORS.get(v, 'bg-surface2 text-muted') }}" title="Legacy record-level label. See claim-level evidence and approval below.">{{ VERIFICATION_LABELS.get(v, v or 'Unknown') }}</span>
+{%- endmacro %}
+
+{% macro sbadge(s) -%}
+<span class="pd-badge whitespace-nowrap {{ SCH_STATUS_COLORS.get(s, 'bg-surface2 text-muted') }}">{{ SCH_STATUS_LABELS.get(s, s or 'Unknown') }}</span>
+{%- endmacro %}
+
+{% macro fbadge(f) -%}
+<span class="pd-badge whitespace-nowrap {{ FUNDING_LEVEL_COLORS.get(f, 'bg-surface2 text-muted') }}">{{ FUNDING_LEVEL_LABELS.get(f, f or 'Unknown') }}</span>
+{%- endmacro %}
+
+{% macro field(name, label, value='', type='text', placeholder='', required=false, extra='') -%}
+<label class="block min-w-0">
+ <span class="text-xs text-muted font-medium">{{ label }}{% if required %} <span class="pd-danger" aria-hidden="true">*</span>{% endif %}</span>
+ <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}"
+ placeholder="{{ placeholder }}" {% if required %}required{% endif %} {{ extra|safe }}
+ class="mt-1 w-full h-9 px-2.5 rounded-lg bg-surface2/50 border border-line text-sm
+ focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent">
+</label>
+{%- endmacro %}
+
+{% macro area(name, label, value='', rows=2, placeholder='') -%}
+<label class="block min-w-0">
+ <span class="text-xs text-muted">{{ label }}</span>
+ <textarea name="{{ name }}" rows="{{ rows }}" placeholder="{{ placeholder }}"
+ class="mt-1 w-full px-2.5 py-2 rounded-lg bg-surface2/50 border border-line text-sm
+ focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent">{{ value if value is not none else '' }}</textarea>
+</label>
+{%- endmacro %}
+
+{% macro select(name, label, value, choices, labels=none, blank='') -%}
+<label class="block min-w-0">
+ <span class="text-xs text-muted">{{ label }}</span>
+ <select name="{{ name }}"
+ class="mt-1 w-full h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm
+ focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent">
+ {% if blank %}<option value="">{{ blank }}</option>{% endif %}
+ {% for c in choices %}
+ <option value="{{ c }}" {{ 'selected' if (value or '') == (c|string) }}>
+ {{ labels.get(c, c|replace('_', ' ')|title) if labels else (c|replace('_', ' ')|title) }}
+ </option>
+ {% endfor %}
+ </select>
+</label>
+{%- endmacro %}
+
+{% macro alert(error='', saved=false, exported='') -%}
+ {% if error %}
+ <div class="mb-4 rounded-xl border border-[rgb(var(--pd-danger)/0.35)] bg-[rgb(var(--pd-danger)/0.12)] px-4 py-3 text-sm pd-danger " role="alert">
+ <strong>Not saved:</strong> {{ error }}
+ </div>
+ {% endif %}
+ {% if saved %}
+ <div class="mb-4 rounded-xl border border-[rgb(var(--pd-ok)/0.35)] bg-[rgb(var(--pd-ok)/0.12)] px-4 py-3 text-sm pd-ok " role="status">
+ Saved to the database.
+ </div>
+ {% endif %}
+ {% if exported %}
+ <div class="mb-4 rounded-xl border border-[rgb(var(--pd-ok)/0.35)] bg-[rgb(var(--pd-ok)/0.12)] px-4 py-3 text-sm pd-ok break-all" role="status">
+ Export saved as <code>{{ exported }}</code>
+ </div>
+ {% endif %}
+{%- endmacro %}
+
+{% macro input_cls() -%}
+h-9 px-2.5 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent
+{%- endmacro %}

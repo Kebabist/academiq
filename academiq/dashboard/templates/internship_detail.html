@@ -1,0 +1,78 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header with context %}
+{% from "_sch_macros.html" import vbadge, field, area, select, alert with context %}
+
+{% block title %}{{ it.id }} {{ it.position }} - Internships{% endblock %}
+
+{% block content %}
+{{ page_header(it.id ~ " · " ~ it.position, (it.organization or "") ~ (" · " ~ it.location if it.location else ""), back_href="/internships", back_label="Internships") }}
+
+<div class="flex flex-wrap items-center gap-2 mb-4">
+ {{ vbadge(it.verification_status) }}
+ <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-surface2 text-muted">{{ INTERNSHIP_STATUS_LABELS.get(it.status, it.status or 'Unknown') }}</span>
+ <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-surface2 text-muted">{{ it.mode or 'on-site' }}</span>
+ {% if it.archived %}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[rgb(var(--pd-danger)/0.12)] pd-danger ">Archived</span>{% endif %}
+ <span class="flex-1"></span>
+ <form method="post" action="/internships/{{ it.id|urlencode }}/archive">
+ <input type="hidden" name="archived" value="{{ '0' if it.archived else '1' }}">
+ <input type="hidden" name="next" value="/internships">
+ <button type="submit" class="h-8 px-3 rounded-lg border border-line text-xs hover:border-accent/60">{{ 'Restore internship' if it.archived else 'Archive internship' }}</button>
+ </form>
+</div>
+
+{{ alert(error, saved) }}
+
+<form method="post" action="/internships/{{ it.id|urlencode }}/update" class="space-y-4 max-w-5xl">
+ <input type="hidden" name="version" value="{{ it.version or '' }}">
+ {% set v = it %}
+ {% include "_internship_fields.html" %}
+ <div class="flex flex-wrap items-center gap-2">
+ <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Save changes</button>
+ <a href="/internships" class="h-9 px-3 rounded-lg border border-line text-sm inline-flex items-center">Back to list</a>
+ </div>
+</form>
+
+{% set entity_type = 'internship' %}{% set entity_id = it.id %}
+
+<section class="bg-surface border border-line rounded-xl shadow-sm mt-5 overflow-hidden">
+ <header class="px-4 py-3 border-b border-line">
+ <h2 class="font-semibold text-sm">Provenance and change history</h2>
+ </header>
+ <div class="p-4">
+ <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs mb-4">
+ <div><dt class="text-muted">Source file</dt><dd class="break-all">{{ it.source_file or '- (created in dashboard)' }}</dd></div>
+ <div><dt class="text-muted">Source ID</dt><dd>{{ it.source_id or it.id }}</dd></div>
+ <div><dt class="text-muted">Access date</dt><dd>{{ it.access_date or '-' }}</dd></div>
+ <div><dt class="text-muted">Imported at</dt><dd>{{ it.imported_at or '-' }}</dd></div>
+ <div><dt class="text-muted">Created at</dt><dd>{{ it.created_at or '-' }}</dd></div>
+ <div><dt class="text-muted">Updated at</dt><dd>{{ it.updated_at or '-' }}</dd></div>
+ </dl>
+ <div class="overflow-x-auto border border-line rounded-lg">
+ <table class="w-full text-xs min-w-[42rem]">
+ <thead class="bg-surface2/50 text-muted">
+ <tr>
+ <th class="text-left px-3 py-2">When (UTC)</th>
+ <th class="text-left px-3 py-2">By</th>
+ <th class="text-left px-3 py-2">Action</th>
+ <th class="text-left px-3 py-2">Field</th>
+ <th class="text-left px-3 py-2">Old → new</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for h in it.history %}
+ <tr class="border-t border-line align-top">
+ <td class="px-3 py-1.5 whitespace-nowrap">{{ h.changed_at }}</td>
+ <td class="px-3 py-1.5">{{ h.changed_by }}</td>
+ <td class="px-3 py-1.5">{{ h.action }}</td>
+ <td class="px-3 py-1.5">{{ h.field_name or '' }}</td>
+ <td class="px-3 py-1.5 break-all">{{ (h.old_value or '')[:80] }} → {{ (h.new_value or '')[:120] }}</td>
+ </tr>
+ {% else %}
+ <tr><td colspan="5" class="px-3 py-3 text-muted">No history yet.</td></tr>
+ {% endfor %}
+ </tbody>
+ </table>
+ </div>
+ </div>
+</section>
+{% endblock %}

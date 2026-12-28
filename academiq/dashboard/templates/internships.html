@@ -1,0 +1,158 @@
+{% extends "_base.html" %}
+{% from "_macros.html" import page_header, empty_state with context %}
+{% from "_sch_macros.html" import vbadge, alert with context %}
+
+{% block title %}Internships · Research workspace{% endblock %}
+
+{% block content %}
+{% call page_header("Internships", stats.total ~ " total (" ~ stats.enrollment_required ~ " enrollment-required) · " ~ stats.open ~ " open · " ~ stats.rolling ~ " rolling") %}
+ <a href="/internships/new" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90 inline-flex items-center">+ New internship</a>
+{% endcall %}
+
+{{ alert(error) }}
+
+<p class="text-sm text-muted mb-4">Internship opportunities are stored in their own table, separate from university scholarship applications.</p>
+
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Active</div>
+ <div class="text-2xl font-semibold">{{ stats.total }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Open</div>
+ <div class="text-2xl font-semibold pd-ok">{{ stats.open }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Rolling</div>
+ <div class="text-2xl font-semibold text-sky-500">{{ stats.rolling }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Paid</div>
+ <div class="text-2xl font-semibold">{{ stats.paid }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Travel / stay covered</div>
+ <div class="text-2xl font-semibold">{{ stats.travel }}</div>
+ </div>
+ <div class="bg-surface border border-line rounded-xl p-3">
+ <div class="text-xs text-muted">Remote</div>
+ <div class="text-2xl font-semibold">{{ stats.remote }}</div>
+ </div>
+</div>
+
+<form method="get" action="/internships" class="bg-surface border border-line rounded-xl p-3 mb-4">
+ <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+ <input type="search" name="search" aria-label="Search internships" value="{{ search }}" placeholder="Search ID, position, organization, country…"
+ class="h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40">
+ <select name="mode" aria-label="Internship mode" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All modes</option>
+ {% for v in options.mode %}<option value="{{ v }}" {{ 'selected' if filters.get('mode') == v }}>{{ v }}</option>{% endfor %}
+ </select>
+ <select name="status" aria-label="Internship status" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All statuses</option>
+ {% for v in options.status %}<option value="{{ v }}" {{ 'selected' if filters.get('status') == v }}>{{ INTERNSHIP_STATUS_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="paid" aria-label="Paid status" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">Paid or unpaid</option>
+ {% for v in options.paid %}<option value="{{ v }}" {{ 'selected' if filters.get('paid') == v }}>{{ v }}</option>{% endfor %}
+ </select>
+ <select name="verification" aria-label="Verification" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All verification states</option>
+ {% for v in options.verification_status %}<option value="{{ v }}" {{ 'selected' if filters.get('verification') == v }}>{{ VERIFICATION_LABELS.get(v, v) }}</option>{% endfor %}
+ </select>
+ <select name="country" aria-label="Country" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">All countries / locations</option>
+ {% for v in options.country %}<option value="{{ v }}" {{ 'selected' if filters.get('country') == v }}>{{ v }}</option>{% endfor %}
+ </select>
+ <select name="sort" aria-label="Sort internships" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+ <option value="">Sort: action order</option>
+ {% for v, label in [('deadline','Deadline'), ('organization','Organization'), ('country','Country'), ('status','Status'), ('mode','Mode'), ('id','ID')] %}
+ <option value="{{ v }}" {{ 'selected' if sort == v }}>{{ label }}</option>
+ {% endfor %}
+ </select>
+ <div class="flex flex-wrap items-center gap-2">
+ <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+ <input type="checkbox" name="archived" value="1" aria-label="Archived only" {{ 'checked' if filters.get('archived') == '1' }} class="rounded border-line text-accent focus:ring-accent/50"> archived only
+ </label>
+ <button type="submit" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Apply</button>
+ <a href="/internships" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>
+ </div>
+ </div>
+</form>
+
+{% if rows %}
+<div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table">
+ <table class="w-full text-sm min-w-[64rem]">
+ <thead>
+ <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
+ <th class="px-3 py-2">ID</th>
+ <th class="px-3 py-2">Position</th>
+ <th class="px-3 py-2">Location</th>
+ <th class="px-3 py-2">Mode</th>
+ <th class="px-3 py-2">Pay</th>
+ <th class="px-3 py-2">Travel / stay</th>
+ <th class="px-3 py-2">Deadline</th>
+ <th class="px-3 py-2">Status</th>
+ <th class="px-3 py-2">Verification</th>
+ <th class="px-3 py-2 text-right">Actions</th>
+ </tr>
+ </thead>
+ <tbody>
+ {% for r in rows %}
+ {% set dd = r.deadline_date|days_until %}
+ <tr class="border-b border-line last:border-0 hover:bg-surface2/40 align-top {{ 'opacity-60' if r.archived }}">
+ <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
+ <a href="/internships/{{ r.id|urlencode }}" class="text-accent hover:underline">{{ r.id }}</a>
+ </td>
+ <td class="px-3 py-2 max-w-[20rem]">
+ <a href="/internships/{{ r.id|urlencode }}" class="font-medium hover:text-accent break-words">{{ r.position }}</a>
+ {% if r.organization %}<div class="text-xs text-muted break-words">{{ r.organization }}</div>{% endif %}
+ </td>
+ <td class="px-3 py-2 text-xs text-muted max-w-[12rem] break-words">{{ r.country or r.location or '-' }}</td>
+ <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.mode or '-' }}</td>
+ <td class="px-3 py-2 text-xs max-w-[12rem] break-words">
+ <span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium
+ {{ 'bg-[rgb(var(--pd-ok)/0.12)] pd-ok ' if r.paid == 'paid'
+ else 'bg-[rgb(var(--pd-danger)/0.12)] pd-danger ' if r.paid == 'unpaid'
+ else 'bg-surface2 text-muted' }}">{{ r.paid or 'unknown' }}</span>
+ {% if r.pay_text %}<div class="text-muted mt-1 break-words">{{ r.pay_text }}</div>{% endif %}
+ </td>
+ <td class="px-3 py-2 text-xs text-muted max-w-[14rem] break-words">{{ r.travel_support or '-' }}</td>
+ <td class="px-3 py-2 text-xs whitespace-nowrap">
+ {% if r.deadline_date %}
+ <span class="tabular-nums">{{ r.deadline_date }}</span>{% if r.deadline_time %} {{ r.deadline_time }}{% endif %}
+ {% if r.deadline_timezone %}<span class="text-muted">{{ r.deadline_timezone }}</span>{% endif %}
+ {% if dd is not none and dd >= 0 %}
+ <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium
+ {{ 'bg-[rgb(var(--pd-danger)/0.12)] pd-danger ' if dd <= 7
+ else 'bg-[rgb(var(--pd-warn)/0.12)] pd-warn ' if dd <= 30
+ else 'bg-surface2 text-muted' }}">{{ dd }}d</span>
+ {% endif %}
+ {% elif r.deadline_text %}
+ <span class="text-muted">{{ r.deadline_text }}</span>
+ {% else %}<span class="text-muted">-</span>{% endif %}
+ </td>
+ <td class="px-3 py-2 whitespace-nowrap">
+ <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium
+ {{ 'bg-[rgb(var(--pd-ok)/0.12)] pd-ok ' if r.status in ('open','rolling')
+ else 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' if r.status == 'upcoming'
+ else 'bg-gray-100 text-gray-600 dark:bg-gray-700/50 dark:text-gray-300' }}">{{ INTERNSHIP_STATUS_LABELS.get(r.status, r.status or 'Unknown') }}</span>
+ </td>
+ <td class="px-3 py-2 whitespace-nowrap">{{ vbadge(r.verification_status) }}</td>
+ <td class="px-3 py-2 whitespace-nowrap text-right">
+ <a href="/internships/{{ r.id|urlencode }}" class="text-xs text-accent hover:underline">Open</a>
+ <form method="post" action="/internships/{{ r.id|urlencode }}/archive" class="inline">
+ <input type="hidden" name="archived" value="{{ '0' if r.archived else '1' }}">
+ <input type="hidden" name="next" value="{{ request.url.path ~ ('?' ~ request.url.query if request.url.query else '') }}">
+ <button type="submit" class="text-xs text-muted hover:text-ink underline underline-offset-2 ml-2">{{ 'Restore' if r.archived else 'Archive' }}</button>
+ </form>
+ </td>
+ </tr>
+ {% endfor %}
+ </tbody>
+ </table>
+</div>
+{% else %}
+ {{ empty_state("No internships match these filters.", "Try clearing the filters or add a new internship.") }}
+{% endif %}
+{% endblock %}

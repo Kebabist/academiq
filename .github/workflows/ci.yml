@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+jobs:
+  offline-tests:
+    name: Offline tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Install Chrome for browser tests
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: stable
+      - name: Run offline test suite, including browser tests (live tests self-skip without ACADEMIQ_LIVE_SMOKE)
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ACADEMIQ_BROWSER_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: python -m unittest discover -s tests -v
+
+  lint:
+    name: Ruff lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ruff (pinned)
+        run: python -m pip install ruff==0.17.8
+      - name: Ruff check
+        run: ruff check .
+
+  css-reproducibility:
+    name: Tailwind CSS reproducibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Rebuild CSS with pinned Tailwind
+        run: bash scripts/build_tailwind.sh
+      - name: Fail if committed CSS differs from rebuild
+        run: |
+          if ! git diff --exit-code -- academiq/dashboard/static/tailwind.css; then
+            echo "tailwind.css is out of sync. Run scripts/build_tailwind.sh and commit."
+            exit 1
+          fi
