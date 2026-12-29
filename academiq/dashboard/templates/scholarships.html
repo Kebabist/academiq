@@ -2,11 +2,11 @@
 {% from "_macros.html" import page_header, empty_state with context %}
 {% from "_sch_macros.html" import vbadge, sbadge, fbadge, alert with context %}
 
-{% block title %}Scholarships & Funding · Research workspace{% endblock %}
+{% block title %}Scholarships & Funding · Academiq{% endblock %}
 
 {% block content %}
 {% call page_header("Scholarships & Funding", stats.total ~ " active opportunities · " ~ stats.open ~ " open or in progress") %}
- <a href="/scholarships/new" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90 inline-flex items-center">+ New scholarship</a>
+ <a href="/scholarships/new" class="pd-btn pd-btn-primary">+ New scholarship</a>
  <form method="post" action="/scholarships/export" class="inline">
  <button type="submit" class="h-9 px-3 rounded-lg border border-line bg-surface text-sm hover:border-accent/60">Export database</button>
  </form>
@@ -89,7 +89,7 @@
  <option value="asc" {{ 'selected' if direction != 'desc' }}>Asc</option>
  <option value="desc" {{ 'selected' if direction == 'desc' }}>Desc</option>
  </select>
- <button type="submit" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Apply</button>
+ <button type="submit" class="pd-btn pd-btn-primary">Apply</button>
  <a href="/scholarships" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>
  </div>
  </div>
@@ -97,7 +97,7 @@
 
 {% if rows %}
 <p class="sm:hidden text-xs text-muted mb-1.5">Swipe the table sideways to see funding, status, deadlines and actions.</p>
-<div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table" tabindex="0" role="region" aria-label="Scholarships table, scrollable">
+<div class="overflow-x-auto border border-line rounded-xl bg-surface" tabindex="0" role="region" aria-label="Scholarships table, scrollable">
  <table class="w-full text-sm min-w-[64rem]">
  <caption class="sr-only">Scholarships and funding opportunities</caption>
  <thead>

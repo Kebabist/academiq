@@ -11,9 +11,7 @@
  </div>
  <div class="flex flex-wrap items-center gap-1.5">
  {% for st, cnt in stats.status_breakdown.items() %}
- {% set c = STATUS_COLORS.get(st) %}
- <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium
- {{ c[0] if c }} {{ c[1] if c }} {{ c[2] if c }} {{ c[3] if c }}">
+ <span class="pd-badge {{ STATUS_COLORS.get(st, 'pd-badge-neutral') }}">
  {{ STATUS_LABELS.get(st, st or 'Unknown') }}&nbsp;<b class="tabular-nums">{{ cnt }}</b>
  </span>
  {% endfor %}

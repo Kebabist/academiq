@@ -1424,21 +1424,14 @@ def get_pipeline_stats(include_hidden: bool = False) -> dict[str, Any]:
             """SELECT COUNT(*) FROM agent_tasks WHERE status IN ('pending', 'in_progress')"""
         ).fetchone()[0]
 
-        # Follow-ups needed (contacted > 21 days ago)
-        followups = conn.execute(
-            f"""SELECT COUNT(*) FROM professors
-                WHERE status = 'contacted'
-                  AND last_contacted_at IS NOT NULL
-                  AND julianday('now') - julianday(last_contacted_at) > 21
-                  {hide_seg}""",
-            hide_params,
-        ).fetchone()[0]
-
         # Total professors
         total = conn.execute(
             f"SELECT COUNT(*) FROM professors WHERE 1=1 {hide_seg}",
             hide_params,
         ).fetchone()[0]
+
+    # Single source of truth with the /follow-ups view and Overview card.
+    followups = len(get_follow_up_professors(days=21, include_hidden=include_hidden))
 
     return {
         "total": total,
@@ -1617,16 +1610,16 @@ APPLICATION_STATUS_LABELS = {
 }
 
 APPLICATION_STATUS_COLORS = {
-    "not_applied": ("bg-gray-100", "dark:bg-gray-700", "text-gray-600", "dark:text-gray-400"),
-    "not_interested": ("bg-red-100", "dark:bg-red-900/40", "text-red-700", "dark:text-red-300"),
-    "preparing_application": ("bg-yellow-100", "dark:bg-yellow-900/40", "text-yellow-700", "dark:text-yellow-300"),
-    "applied": ("bg-blue-100", "dark:bg-blue-900/40", "text-blue-700", "dark:text-blue-300"),
-    "email_sent": ("bg-indigo-100", "dark:bg-indigo-900/40", "text-indigo-700", "dark:text-indigo-300"),
-    "awaiting_response": ("bg-purple-100", "dark:bg-purple-900/40", "text-purple-700", "dark:text-purple-300"),
-    "interview_scheduled": ("bg-cyan-100", "dark:bg-cyan-900/40", "text-cyan-700", "dark:text-cyan-300"),
-    "rejected": ("bg-red-200", "dark:bg-red-900/40", "text-red-800", "dark:text-red-300"),
-    "offered": ("bg-green-100", "dark:bg-green-900/40", "text-green-700", "dark:text-green-300"),
-    "withdrawn": ("bg-gray-200", "dark:bg-gray-700", "text-gray-500", "dark:text-gray-400"),
+    "not_applied": "pd-badge-neutral",
+    "not_interested": "pd-badge-danger",
+    "preparing_application": "pd-badge-warn",
+    "applied": "pd-badge-info",
+    "email_sent": "pd-badge-info",
+    "awaiting_response": "pd-badge-warn",
+    "interview_scheduled": "pd-badge-ok",
+    "rejected": "pd-badge-danger",
+    "offered": "pd-badge-ok",
+    "withdrawn": "pd-badge-neutral",
 }
 
 
@@ -1634,10 +1627,11 @@ APPLICATION_STATUS_COLORS = {
 
 UNIVERSITY_TIERS = ["S", "A", "B"]
 
+# (badge_class, header_class, label)
 TIER_STYLES = {
-    "S": ("bg-green-100", "dark:bg-green-900/50", "text-green-800", "dark:text-green-300", "Top tier"),
-    "A": ("bg-sky-100", "dark:bg-sky-900/50", "text-sky-800", "dark:text-sky-300", "Good"),
-    "B": ("bg-amber-100", "dark:bg-amber-900/50", "text-amber-800", "dark:text-amber-300", "Safety net"),
+    "S": ("pd-badge-ok", "pd-tier-head-ok", "Top tier"),
+    "A": ("pd-badge-info", "pd-tier-head-info", "Good"),
+    "B": ("pd-badge-warn", "pd-tier-head-warn", "Safety net"),
 }
 
 

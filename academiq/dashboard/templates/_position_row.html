@@ -1,4 +1,4 @@
-{% from "_macros.html" import rec_badge with context %}
+{% from "_macros.html" import rec_badge, icon with context %}
 <tr id="pos-row-{{ p.id }}" class="border-b border-line hover:bg-surface2/50 align-top
  {{ 'opacity-50' if p.application_status in ('rejected', 'withdrawn', 'not_interested') }}">
  <td class="px-4 py-2.5 max-w-[20rem]">
@@ -13,11 +13,11 @@
  {% if p.mailing_list %} &middot; via {{ p.mailing_list }}{% endif %}
  </div>
  {% if p.funding_stated %}
- <div class="text-xs pd-ok mt-1 truncate max-w-[18rem]" title="{{ p.funding_stated }}">&#128176; {{ p.funding_stated }}</div>
+ <div class="text-xs pd-ok mt-1 inline-flex items-center gap-1 max-w-[18rem]" title="{{ p.funding_stated }}">{{ icon('wallet', 'pd-icon-sm') }} <span class="truncate">{{ p.funding_stated }}</span></div>
  {% endif %}
  </td>
  <td class="px-4 py-2.5 whitespace-nowrap">
- <span class="capitalize text-xs px-2 py-0.5 rounded-full bg-surface2 text-muted">{{ p.track or '-' }}</span>
+ <span class="pd-badge pd-badge-neutral">{{ p.track|track_label }}</span>
  </td>
  <td class="px-4 py-2.5">{{ rec_badge(p.recommendation) }}</td>
  <td class="px-4 py-2.5 tabular-nums">{{ p.score if p.score is not none else '-' }}</td>
@@ -37,7 +37,7 @@
  {% elif p.professor_name %}
  <span class="text-sm">{{ p.professor_name }}</span>
  {% else %}
- <span class="text-muted">&mdash;</span>
+ <span class="text-muted">-</span>
  {% endif %}
  </td>
  <td class="px-4 py-2.5">

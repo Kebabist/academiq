@@ -2,11 +2,11 @@
 {% from "_macros.html" import page_header, empty_state with context %}
 {% from "_sch_macros.html" import vbadge, alert with context %}
 
-{% block title %}Internships · Research workspace{% endblock %}
+{% block title %}Internships · Academiq{% endblock %}
 
 {% block content %}
 {% call page_header("Internships", stats.total ~ " total (" ~ stats.enrollment_required ~ " enrollment-required) · " ~ stats.open ~ " open · " ~ stats.rolling ~ " rolling") %}
- <a href="/internships/new" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90 inline-flex items-center">+ New internship</a>
+ <a href="/internships/new" class="pd-btn pd-btn-primary">+ New internship</a>
 {% endcall %}
 
 {{ alert(error) }}
@@ -74,7 +74,7 @@
  <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
  <input type="checkbox" name="archived" value="1" aria-label="Archived only" {{ 'checked' if filters.get('archived') == '1' }} class="rounded border-line text-accent focus:ring-accent/50"> archived only
  </label>
- <button type="submit" class="h-9 px-3 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Apply</button>
+ <button type="submit" class="pd-btn pd-btn-primary">Apply</button>
  <a href="/internships" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>
  </div>
  </div>

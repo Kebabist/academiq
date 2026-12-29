@@ -2,13 +2,13 @@
 <form method="post" action="/university/{{ u.normalized_name|urlencode }}/tier"
  class="inline-flex items-center gap-1.5">
  {% set cur = uni_tier or '' %}
- <select name="tier" onchange="this.form.submit()"
- class="{{ sel }} {{ 'border-[rgb(var(--pd-ok)/0.6)] pd-ok ' if cur == 'S' else 'border-sky-400/60 text-sky-700 dark:text-sky-300' if cur == 'A' else 'border-[rgb(var(--pd-warn)/0.6)] pd-warn ' if cur == 'B' else 'border-line text-muted' }}">
+ <select name="tier" aria-label="University tier" onchange="this.form.submit()"
+ class="{{ sel }} {{ 'border-[rgb(var(--pd-ok)/0.6)] pd-ok' if cur == 'S' else 'border-accent/60 text-accent' if cur == 'A' else 'border-[rgb(var(--pd-warn)/0.6)] pd-warn' if cur == 'B' else 'border-line text-muted' }}">
  <option value="" {{ 'selected' if not cur }}>Tier: none</option>
  {% for t in ['S', 'A', 'B'] %}
  {% set s = TIER_STYLES[t] %}
- <option value="{{ t }}" {{ 'selected' if cur == t }}>{{ t }} - {{ s[4] }}</option>
+ <option value="{{ t }}" {{ 'selected' if cur == t }}>{{ t }} - {{ s[2] }}</option>
  {% endfor %}
  </select>
- <noscript><button type="submit" class="h-8 px-2 rounded-lg bg-accent text-white text-xs">Set</button></noscript>
+ <noscript><button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Set</button></noscript>
 </form>

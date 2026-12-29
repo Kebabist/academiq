@@ -1,4 +1,4 @@
-{% from "_macros.html" import rec_badge, score_chip, empty_state with context %}
+{% from "_macros.html" import rec_badge, score_chip, empty_state, icon with context %}
 <div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[60rem]">
  <thead>
@@ -23,6 +23,7 @@
  {{ score_chip(p.final_score_phd) }}
  {{ score_chip(p.final_score_masters) }}
  </div>
+ {% if p.phd_why %}<div class="text-xs text-muted mt-1 line-clamp-1 max-w-[16rem]" title="{{ p.phd_why }}">{{ p.phd_why }}</div>{% endif %}
  </td>
  <td class="px-4 py-2 text-muted max-w-[14rem]">
  <span class="truncate block">{{ p.university }}</span>
@@ -30,9 +31,9 @@
  </td>
  <td class="px-4 py-2">{{ rec_badge(p.phd_recommendation) }}</td>
  <td class="px-4 py-2">{{ rec_badge(p.masters_recommendation) }}</td>
- <td class="px-4 py-2 tabular-nums hidden lg:table-cell">{{ p.csrankings_rank or '-' }}</td>
+ <td class="px-4 py-2 tabular-nums hidden lg:table-cell">{{ p.csrankings_rank if p.csrankings_rank is not none else '-' }}</td>
  <td class="px-4 py-2 hidden md:table-cell">
- {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="text-xs text-accent hover:underline">&#9993;</a>{% else %}&mdash;{% endif %}{% else %}&mdash;{% endif %}
+ {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" aria-label="Email {{ p.professor }}" class="pd-icon-btn w-8 h-8 text-accent hover:text-accent">{{ icon('mail', 'pd-icon') }}</a>{% else %}-{% endif %}{% else %}-{% endif %}
  </td>
  <td class="px-4 py-2 text-right">
  <form hx-post="/professor/{{ p.id }}/mark-contacted" hx-target="#shortlist-region" hx-swap="outerHTML"

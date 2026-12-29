@@ -1,7 +1,7 @@
 {% extends "_base.html" %}
-{% from "_macros.html" import page_header, card, status_badge, rec_badge, score_chip, empty_state with context %}
+{% from "_macros.html" import page_header, card, status_badge, rec_badge, score_chip, empty_state, icon with context %}
 
-{% block title %}{{ p.professor }} · Research workspace{% endblock %}
+{% block title %}{{ p.professor }} · Academiq{% endblock %}
 
 {% block content %}
 {{ page_header(p.professor, subtitle, back_href="/professors", back_label="All professors",
@@ -12,28 +12,28 @@
  {% set _hp = p.homepage|safe_href %}
  {% if _hp %}
  <a href="{{ _hp }}" target="_blank" rel="noopener"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent transition-colors">&#127968; Homepage</a>
+ class="pd-btn pd-btn-sm">{{ icon('home', 'pd-icon-sm') }} Homepage</a>
  {% endif %}
  {% set _dblp = p.dblp_url|safe_href %}
  {% if _dblp %}
  <a href="{{ _dblp }}" target="_blank" rel="noopener"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent transition-colors">&#128218; DBLP</a>
+ class="pd-btn pd-btn-sm">{{ icon('book', 'pd-icon-sm') }} DBLP</a>
  {% endif %}
  {% set _sch = p.scholar|safe_href %}
  {% if _sch %}
  <a href="{{ _sch }}" target="_blank" rel="noopener"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent transition-colors">&#127891; Scholar</a>
+ class="pd-btn pd-btn-sm">{{ icon('cap', 'pd-icon-sm') }} Scholar</a>
  {% endif %}
  {% if p.orcid %}
  <a href="https://orcid.org/{{ p.orcid|urlencode }}" target="_blank" rel="noopener"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent transition-colors">ORCID</a>
+ class="pd-btn pd-btn-sm">ORCID</a>
  {% endif %}
  {% if p.email %}{% set _em = p.email|safe_mailto %}
  {% if _em %}<a href="{{ _em }}"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent transition-colors">&#9993; {{ p.email }}</a>{% else %}<span class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs text-muted">&#9993; {{ p.email }}</span>{% endif %}
+ class="pd-btn pd-btn-sm">{{ icon('mail', 'pd-icon-sm') }} {{ p.email }}</a>{% else %}<span class="pd-badge pd-badge-neutral h-7 px-2.5">{{ icon('mail', 'pd-icon-sm') }} {{ p.email }}</span>{% endif %}
  {% endif %}
- <span class="inline-flex items-center h-7 px-2.5 rounded-full bg-surface2 text-xs text-muted">
- CSRankings #{{ p.csrankings_rank }}{% if p.prestige_band and p.prestige_band != 'unknown' %} &middot; prestige {{ p.prestige_band }}{% endif %}
+ <span class="pd-badge pd-badge-neutral h-7 px-2.5">
+ {% if p.csrankings_rank is not none %}CSRankings #{{ p.csrankings_rank }}{% else %}CSRankings unranked{% endif %}{% if p.prestige_band and p.prestige_band != 'unknown' %} &middot; prestige {{ p.prestige_band }}{% endif %}
  </span>
  {{ status_badge(p.status) }}
 </div>
@@ -55,8 +55,9 @@
  </div>
  <div class="p-4 space-y-2">
  {% if excl_flag %}
- <div class="rounded-lg bg-[rgb(var(--pd-danger)/0.12)] border border-[rgb(var(--pd-danger)/0.35)] px-3 py-2 text-sm pd-danger ">
- &#9888; Hard excluded{% if excl_reason %}: {{ excl_reason }}{% endif %}
+ <div class="pd-banner pd-banner-error justify-start gap-2 text-sm pd-danger mb-0">
+ {{ icon('alert', 'pd-icon-sm') }}
+ <span>Hard excluded{% if excl_reason %}: {{ excl_reason }}{% endif %}</span>
  </div>
  {% endif %}
  {% if why %}<p class="text-sm leading-relaxed">{{ why }}</p>{% endif %}

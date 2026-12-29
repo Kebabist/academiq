@@ -1,4 +1,4 @@
-{% from "_macros.html" import app_status_badge with context %}
+{% from "_macros.html" import app_status_badge, icon with context %}
 {% set _EV_COLORS = {
  'opens': 'pd-badge-ok',
  'closes': 'pd-badge-danger',
@@ -24,7 +24,7 @@
  :class="$store.appOpen.has($el.dataset.aid) &amp;&amp; 'rotate-90'"
  :aria-expanded="$store.appOpen.has($el.dataset.aid)"
  aria-label="Toggle details">
- <span class="inline-block transition-transform">&#9656;</span>
+ <span class="inline-flex transition-transform">{{ icon('chevron', 'pd-icon-sm') }}</span>
  </button>
  {% set _app_href = a.url|safe_href %}
  {% if _app_href %}
@@ -128,7 +128,7 @@
  </select>
  <input name="url" value="{{ a.url or '' }}" placeholder="Application URL" class="w-full {{ inp }}">
  <textarea name="notes" rows="2" placeholder="Notes" class="w-full {{ inp }}">{{ a.notes or '' }}</textarea>
- <button class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save</button>
+ <button class="pd-btn pd-btn-primary pd-btn-sm">Save</button>
  <p class="text-xs text-muted">Saving with program + semester re-imports its open/close events (duplicates skipped).</p>
  </form>
  <form method="post" action="/applications/{{ a.id }}/delete" class="mt-3"

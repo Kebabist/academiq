@@ -2,7 +2,7 @@
 {% from "_macros.html" import page_header, card with context %}
 {% from "_sch_macros.html" import field, area, select, alert with context %}
 
-{% block title %}New scholarship · Research workspace{% endblock %}
+{% block title %}New scholarship · Academiq{% endblock %}
 
 {% block content %}
 {{ page_header("New scholarship", "Saved directly to the SQLite funding database", back_href="/scholarships", back_label="Scholarships") }}
@@ -70,7 +70,7 @@
  </div>
 
  <div class="flex flex-wrap items-center gap-2">
- <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Create scholarship</button>
+ <button type="submit" class="pd-btn pd-btn-primary">Create scholarship</button>
  <a href="/scholarships" class="h-9 px-3 rounded-lg border border-line text-sm inline-flex items-center">Cancel</a>
  </div>
 </form>

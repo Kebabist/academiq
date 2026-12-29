@@ -25,7 +25,8 @@
 [x-cloak] { display: none !important; }
 .htmx-indicator { opacity: 0; transition: opacity 150ms ease-in; pointer-events: none; }
 .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
-[type='checkbox'] { color-scheme: light dark; }
+[type='checkbox'] { color-scheme: light; }
+.dark [type='checkbox'] { color-scheme: dark; }
 ::selection { background: rgb(var(--c-accent) / 0.28); }
 html { color-scheme: light; }
 html.dark { color-scheme: dark; }

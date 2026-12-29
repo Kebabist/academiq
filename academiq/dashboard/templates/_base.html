@@ -3,12 +3,12 @@
 <head>
  <meta charset="UTF-8">
  <meta name="viewport" content="width=device-width, initial-scale=1.0">
- <title>{% block title %}Research workspace{% endblock %}</title>
- <meta name="description" content="Local workspace for professor outreach, applications and scholarships.">
+ <title>{% block title %}Academiq{% endblock %}</title>
+ <meta name="description" content="Academiq: local-first workspace for graduate outreach, discovery, scholarships, and deadlines.">
  <meta name="color-scheme" content="light dark">
  <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)">
  <meta name="theme-color" content="#111517" media="(prefers-color-scheme: dark)">
- <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23144e48'/%3E%3Cpath d='M9 22V10h6.5c3.6 0 6 2 6 5s-2.4 5-6 5H13v2zm4-5.5h2.2c1.6 0 2.6-.7 2.6-1.9s-1-1.9-2.6-1.9H13z' fill='%23fffefd'/%3E%3Cpath d='M22 22h2' stroke='%23e0a458' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+ <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23144e48'/%3E%3Cpath d='M16 6.5 8.5 25h3.1l1.8-4.7h5.2L20.4 25h3.1L16 6.5zm-1.6 11.1L16 13.1l1.6 4.5h-3.2z' fill='%23fffefd'/%3E%3Crect x='11.4' y='17.8' width='9.2' height='2.3' rx='0.6' fill='%23e0a458'/%3E%3C/svg%3E">
  <script>
  (function () {
  var saved = localStorage.getItem('darkMode');
@@ -45,15 +45,16 @@
  {%- endif -%}
  {%- endmacro -%}
 
+ {% set nav_counts = get_nav_counts() %}
  <div class="pd-shell">
  <aside class="pd-sidebar" aria-label="Workspace navigation">
- <a href="/" class="pd-brand" aria-label="Research workspace home">
+ <a href="/" class="pd-brand" aria-label="Academiq home">
  <span class="pd-brand-mark" aria-hidden="true">
- <svg viewBox="0 0 32 32" fill="none"><rect x="5" y="6" width="22" height="20" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+ <svg viewBox="0 0 32 32" fill="none"><path d="M16 6.5 8.5 25h3.1l1.8-4.7h5.2L20.4 25h3.1L16 6.5zm-1.6 11.1L16 13.1l1.6 4.5h-3.2z" fill="currentColor"/><rect class="pd-brand-bar" x="11.4" y="17.8" width="9.2" height="2.3" rx="0.6"/></svg>
  </span>
  <span class="pd-brand-text">
- <span class="pd-brand-name">Research</span>
- <span class="pd-brand-sub">outreach workspace</span>
+ <span class="pd-brand-name">Academiq</span>
+ <span class="pd-brand-sub">research workspace</span>
  </span>
  </a>
  <nav aria-label="Main" class="pd-side-nav">
@@ -61,7 +62,11 @@
  <div class="pd-nav-group">
  <div class="pd-nav-group-label">{{ group_label }}</div>
  {% for href, label in links %}
- <a href="{{ href }}" class="pd-nav-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>{{ label }}</a>
+ {% set _cnt = nav_counts.get('review_queue', 0) if href == '/discovery/queue' else (nav_counts.get('follow_ups', 0) if href == '/follow-ups' else (nav_counts.get('confirmations', 0) if href == '/confirmations' else 0)) %}
+ <a href="{{ href }}" class="pd-nav-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>
+ <span>{{ label }}</span>
+ {% if _cnt > 0 %}<span class="pd-nav-count">{{ _cnt }}<span class="sr-only"> pending</span></span>{% endif %}
+ </a>
  {% endfor %}
  </div>
  {% endfor %}
@@ -71,9 +76,9 @@
 
  <div class="pd-workspace">
  <header class="pd-topbar">
- <a href="/" class="pd-brand pd-brand-compact" aria-label="Research workspace home">
+ <a href="/" class="pd-brand pd-brand-compact" aria-label="Academiq home">
  <span class="pd-brand-mark" aria-hidden="true">
- <svg viewBox="0 0 32 32" fill="none"><rect x="5" y="6" width="22" height="20" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+ <svg viewBox="0 0 32 32" fill="none"><path d="M16 6.5 8.5 25h3.1l1.8-4.7h5.2L20.4 25h3.1L16 6.5zm-1.6 11.1L16 13.1l1.6 4.5h-3.2z" fill="currentColor"/><rect class="pd-brand-bar" x="11.4" y="17.8" width="9.2" height="2.3" rx="0.6"/></svg>
  </span>
  </a>
 
@@ -81,6 +86,7 @@
  <label for="global-search" class="sr-only">Search everything</label>
  <svg class="pd-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.2"/><path d="M12.5 12.5 17 17" stroke-linecap="round"/></svg>
  <input id="global-search" type="search" name="q" placeholder="Search professors, universities, scholarships" autocomplete="off">
+ <kbd class="pd-kbd" aria-hidden="true">/</kbd>
  </form>
 
  <span class="flex-1 md:hidden"></span>
@@ -101,6 +107,10 @@
 
  <div id="mobile-nav" x-show="open" x-cloak @click.outside="open = false" @keydown.escape.window="open = false"
  class="pd-mobile-nav">
+ <div class="flex items-center gap-2 px-1.5 pb-2.5 mb-2 border-b border-line">
+ <span class="pd-brand-name text-base">Academiq</span>
+ <span class="pd-brand-sub">research workspace</span>
+ </div>
  <form action="/search" method="get" role="search" class="md:hidden pb-2">
  <label for="mobile-search" class="sr-only">Search everything</label>
  <input id="mobile-search" type="search" name="q" placeholder="Search everything" class="pd-input w-full">
@@ -108,7 +118,11 @@
  {% for group_label, links in nav_groups %}
  <div class="pd-mobile-group-label">{{ group_label }}</div>
  {% for href, label in links %}
- <a href="{{ href }}" class="pd-mobile-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>{{ label }}</a>
+ {% set _cnt = nav_counts.get('review_queue', 0) if href == '/discovery/queue' else (nav_counts.get('follow_ups', 0) if href == '/follow-ups' else (nav_counts.get('confirmations', 0) if href == '/confirmations' else 0)) %}
+ <a href="{{ href }}" class="pd-mobile-link" {% if is_active(href)|trim == 'True' %}aria-current="page"{% endif %}>
+ <span>{{ label }}</span>
+ {% if _cnt > 0 %}<span class="pd-nav-count">{{ _cnt }}<span class="sr-only"> pending</span></span>{% endif %}
+ </a>
  {% endfor %}
  {% endfor %}
  <div class="pd-mobile-foot">Times shown in {{ display_tz_label() }}</div>
@@ -136,7 +150,7 @@
  </main>
 
  <footer class="pd-footer">
- <span>Research outreach workspace</span>
+ <span>Academiq &middot; Local research workspace</span>
  <span>Local data only. Times shown in {{ display_tz_label() }}.</span>
  </footer>
  </div>
@@ -185,6 +199,20 @@
  delete form.dataset.submitting;
  form.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = false; });
  });
+ });
+ document.addEventListener('keydown', (e) => {
+ if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+ const t = e.target;
+ if (t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable)) return;
+ const box = document.getElementById('global-search');
+ if (box && box.offsetParent !== null) {
+ e.preventDefault();
+ box.focus();
+ box.select();
+ }
+ } else if (e.key === 'Escape' && document.activeElement && document.activeElement.id === 'global-search') {
+ document.activeElement.blur();
+ }
  });
  document.addEventListener('alpine:init', () => {
  Alpine.store('theme', {

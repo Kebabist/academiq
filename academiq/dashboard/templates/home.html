@@ -1,46 +1,36 @@
 {% extends "_base.html" %}
 {% from "_macros.html" import page_header, stat_tile, card, status_badge, rec_badge, empty_state with context %}
 
-{% block title %}Overview &middot; Research workspace{% endblock %}
+{% block title %}Overview &middot; Academiq{% endblock %}
 
 {% block content %}
 {{ page_header("Overview", "Pipeline status for " ~ today) }}
 
 <div class="pd-stats">
  {{ stat_tile("Professors", stats.total, stats.stage_breakdown.get('deep_reviewed', 0) ~ " deep reviewed", "/professors") }}
- {{ stat_tile("Must apply", stats.phd_rec_breakdown.get('MUST APPLY', 0), "PhD track", "/shortlist") }}
- {{ stat_tile("Deadlines within 14 days", stats.upcoming_deadlines_14d, "Next two weeks", "/deadlines") }}
- {{ stat_tile("Follow-ups", stats.followups_needed, "Waiting over 21 days", "/follow-ups") }}
- {{ stat_tile("Confirmations", confirmations_total, "Gmail suggestions", "/confirmations") }}
+ {{ stat_tile("Review queue", disc_stats.pending + disc_stats.needs_review, disc_stats.needs_review ~ " possible match(es)", "/discovery/queue") }}
+ {{ stat_tile("Open scholarships", sch_stats.open, sch_stats.total ~ " active total", "/scholarships?status=open") }}
+ {{ stat_tile("Deadlines (14d)", stats.upcoming_deadlines_14d, "Next two weeks", "/deadlines") }}
+ {{ stat_tile("Follow-ups", stats.followups_needed, "Overdue or due now", "/follow-ups") }}
  {{ stat_tile("New positions", stats.positions_new, "Not reviewed", "/positions") }}
 </div>
 
+{% if stats.total == 0 and disc_stats.total == 0 and sch_stats.total == 0 %}
+<section class="pd-banner pd-banner-info mb-5">
+ <div>
+ <div class="font-medium text-sm">Start populating Academiq</div>
+ <p class="text-xs text-muted mt-0.5">Import faculty with <code>academiq import csrankings</code>, collect candidates in Discovery, or add a scholarship manually.</p>
+ </div>
+ <div class="flex flex-wrap gap-2">
+ <a href="/discovery" class="pd-btn pd-btn-primary pd-btn-sm">Open discovery</a>
+ <a href="/scholarships/new" class="pd-btn pd-btn-sm">Add scholarship</a>
+ </div>
+</section>
+{% endif %}
+
 <div class="grid lg:grid-cols-2 gap-4">
 
- {% call card("Pending confirmations", confirmations_total ~ " waiting for review") %}
- {% if confirmations %}
- <ul class="-m-4 divide-y divide-line">
- {% for c in confirmations %}
- <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
- <div class="min-w-0">
- <a href="/professor/{{ c.professor_id }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
- <span class="text-xs text-muted truncate block">{{ c.university }}</span>
- </div>
- <div class="flex items-center gap-2 shrink-0">
- {{ status_badge(c.status) }}
- <span class="text-xs text-muted whitespace-nowrap">{{ c.at|local_ts }}</span>
- </div>
- </li>
- {% endfor %}
- </ul>
- <a href="/confirmations" class="inline-block mt-3 text-sm text-accent hover:underline">View all {{ confirmations_total }} confirmations</a>
- {% else %}
- {{ empty_state("No pending confirmations", "Gmail-detected replies appear here for review") }}
- <p class="text-sm"><a href="/confirmations" class="text-accent hover:underline">Open confirmations</a></p>
- {% endif %}
- {% endcall %}
-
- {% call card("Overdue follow-ups", "Contacted over 21 days ago, no reply yet") %}
+ {% call card("Overdue follow-ups", followups_total ~ " due or waiting over 21 days") %}
  {% if followups %}
  <ul class="-m-4 divide-y divide-line">
  {% for f in followups %}
@@ -49,7 +39,7 @@
  <a href="/professor/{{ f.id }}" class="text-sm font-medium hover:text-accent truncate block">{{ f.professor }}</a>
  <span class="text-xs text-muted truncate block">{{ f.university }}</span>
  </div>
- <span class="pd-badge shrink-0 border-[rgb(var(--pd-danger)/0.35)] bg-[rgb(var(--pd-danger)/0.12)] pd-danger ">
+ <span class="pd-badge pd-badge-danger shrink-0">
  {{ f.days_waiting if f.days_waiting is not none else '?' }}d waiting
  </span>
  </li>
@@ -57,8 +47,7 @@
  </ul>
  <a href="/follow-ups" class="inline-block mt-3 text-sm text-accent hover:underline">View all {{ followups_total }} follow-ups</a>
  {% else %}
- {{ empty_state("Nothing overdue", "Check again after the next outreach batch") }}
- <p class="text-sm"><a href="/follow-ups" class="text-accent hover:underline">Open follow-ups</a></p>
+ {{ empty_state("Nothing overdue", "Follow-ups appear after 21 days without a reply or when scheduled") }}
  {% endif %}
  {% endcall %}
 
@@ -71,18 +60,18 @@
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
  {% if d.university %}<a href="/university/{{ d.university|lower|urlencode }}" class="text-sm font-medium hover:text-accent truncate block">{{ d.university }}</a>{% else %}<span class="text-sm text-muted">University not recorded</span>{% endif %}
- <span class="text-xs text-muted truncate block">{{ d.track }} &middot; {{ d.program_name or 'program' }}</span>
+ <span class="text-xs text-muted truncate block">{{ d.track|track_label }} &middot; {{ d.program_name or 'program' }}</span>
  </div>
  <div class="flex items-center gap-2 shrink-0">
- <span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok ' if is_open_type else 'bg-surface2 text-muted' }}">
+ <span class="pd-badge {{ 'pd-badge-ok' if is_open_type else 'pd-badge-neutral' }}">
  {{ 'opens' if is_open_type else 'closes' }}
  </span>
  <span class="text-xs text-muted whitespace-nowrap tabular-nums">{{ d.deadline_date }}</span>
  {% if dd is not none and not is_open_type %}
  <span class="pd-badge whitespace-nowrap tabular-nums
- {{ ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger ' if dd <= 7
- else 'bg-[rgb(var(--pd-warn)/0.1)] pd-warn ') if dd <= 30
- else 'bg-surface2 text-muted' }}">{{ dd }}d</span>
+ {{ ('pd-badge-danger' if dd <= 7
+ else 'pd-badge-warn') if dd <= 30
+ else 'pd-badge-neutral' }}">{{ dd }}d</span>
  {% endif %}
  </div>
  </li>
@@ -105,17 +94,17 @@
  <span class="text-xs text-muted truncate block">{{ o.university or 'scholarship' }} &middot; {{ o.location_country or '-' }}</span>
  {% else %}
  <a href="/university/{{ o.university|lower|urlencode }}" class="text-sm font-medium hover:text-accent truncate block">{{ o.university }}</a>
- <span class="text-xs text-muted truncate block">{{ o.track }} &middot; {{ o.program_name or 'program' }}</span>
+ <span class="text-xs text-muted truncate block">{{ o.track|track_label }} &middot; {{ o.program_name or 'program' }}</span>
  {% endif %}
  </div>
  <div class="flex items-center gap-2 shrink-0">
- <span class="pd-badge bg-[rgb(var(--pd-ok)/0.1)] pd-ok ">open</span>
+ <span class="pd-badge pd-badge-ok">open</span>
  <span class="text-xs text-muted whitespace-nowrap tabular-nums">{{ ('closes ' ~ o.closes_on) if o.closes_on else 'no closing date' }}</span>
  {% if o.days_left is not none %}
  <span class="pd-badge whitespace-nowrap tabular-nums
- {{ ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger ' if o.days_left <= 7
- else 'bg-[rgb(var(--pd-warn)/0.1)] pd-warn ') if o.days_left <= 30
- else 'bg-surface2 text-muted' }}">{{ o.days_left }}d</span>
+ {{ ('pd-badge-danger' if o.days_left <= 7
+ else 'pd-badge-warn') if o.days_left <= 30
+ else 'pd-badge-neutral' }}">{{ o.days_left }}d</span>
  {% endif %}
  </div>
  </li>
@@ -127,35 +116,39 @@
  {% endif %}
  {% endcall %}
 
- {% call card("Recent agent activity", tasks|length ~ " recent tasks") %}
- {% if tasks %}
+ {% call card("Pending confirmations", confirmations_total ~ " waiting for review") %}
+ {% if confirmations %}
  <ul class="-m-4 divide-y divide-line">
- {% for t in tasks %}
+ {% for c in confirmations %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- <a href="/professor/{{ t.professor_id }}" class="text-sm font-medium hover:text-accent truncate block">
- {{ 'Fetch papers' if t.task_type == 'fetch_papers' else 'Draft email' }}
- </a>
- <span class="text-xs text-muted font-mono truncate block">{{ t.professor_id }}</span>
+ <a href="/professor/{{ c.professor_id }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
+ <span class="text-xs text-muted truncate block">{{ c.university }}</span>
  </div>
  <div class="flex items-center gap-2 shrink-0">
- <span class="pd-badge
- {{ 'pd-ok ' if t.status == 'done'
- else 'pd-danger ' if t.status == 'failed'
- else 'text-sky-700 dark:text-sky-300' if t.status == 'in_progress'
- else 'text-muted' }}">{{ t.status }}</span>
- <span class="text-xs text-muted whitespace-nowrap">{{ t.requested_at|local_ts }}</span>
+ {{ status_badge(c.status) }}
+ <span class="text-xs text-muted whitespace-nowrap">{{ c.at|local_ts }}</span>
  </div>
  </li>
  {% endfor %}
  </ul>
- <a href="/activity" class="inline-block mt-3 text-sm text-accent hover:underline">Full activity feed</a>
+ <a href="/confirmations" class="inline-block mt-3 text-sm text-accent hover:underline">View all {{ confirmations_total }} confirmations</a>
  {% else %}
- {{ empty_state("No agent tasks yet") }}
+ {{ empty_state("No pending confirmations", "Optional Gmail reply scan results appear here before changing statuses") }}
  {% endif %}
  {% endcall %}
 
 </div>
+
+{% if tasks %}
+<section class="mt-4 bg-surface border border-line rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+ <div class="min-w-0">
+ <h2 class="text-sm font-semibold">Recent tasks</h2>
+ <p class="text-xs text-muted mt-0.5">{{ tasks|length }} recent background task(s) · {{ stats.pending_task_count }} pending or in progress</p>
+ </div>
+ <a href="/activity" class="pd-btn pd-btn-sm">View activity</a>
+</section>
+{% endif %}
 
 {% if positions_new %}
 <div class="mt-8">

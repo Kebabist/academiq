@@ -1,10 +1,10 @@
 {% extends "_base.html" %}
-{% from "_macros.html" import page_header, card, empty_state with context %}
+{% from "_macros.html" import page_header, card, empty_state, icon with context %}
 
-{% block title %}Activity · Research workspace{% endblock %}
+{% block title %}Activity · Academiq{% endblock %}
 
 {% block content %}
-{{ page_header("Agent Activity", tasks|length ~ " task(s) on this page") }}
+{{ page_header("Activity", tasks|length ~ " task(s) on this page") }}
 
 <div class="flex flex-wrap items-center gap-2 mb-4">
  {% for s, label in [('', 'All'), ('pending', 'Pending'), ('in_progress', 'In progress'), ('done', 'Done'), ('failed', 'Failed')] %}
@@ -32,7 +32,7 @@
  <td class="px-4 py-2.5 text-xs text-muted tabular-nums whitespace-nowrap">{{ t.requested_at|local_ts }}</td>
  <td class="px-4 py-2.5 whitespace-nowrap">
  <span class="inline-flex items-center gap-1.5">
- {{ '&#128218;'|safe if t.task_type == 'fetch_papers' else '&#9997;'|safe }}
+ {{ icon('book' if t.task_type == 'fetch_papers' else 'pen', 'pd-icon-sm text-muted') }}
  {{ 'Fetch papers' if t.task_type == 'fetch_papers' else 'Draft email' }}
  </span>
  </td>
@@ -55,7 +55,7 @@
  <span class="pd-danger " title="{{ t.error_message }}">error: {{ t.error_message[:80] }}</span>
  {% elif t.result_summary %}
  <span title="{{ t.result_summary }}">{{ t.result_summary[:80] }}{{ '&hellip;'|safe if t.result_summary|length > 80 }}</span>
- {% else %}&mdash;{% endif %}
+ {% else %}-{% endif %}
  </td>
  </tr>
  {% endfor %}

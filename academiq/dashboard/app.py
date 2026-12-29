@@ -1,8 +1,8 @@
 """
-Research workspace web UI.
+Academiq web UI.
 
 Server-rendered Jinja2 + HTMX + Alpine.js + Tailwind. All data access goes
-through dashboard.db — no ORM.
+through dashboard.db; no ORM.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ _PROFILE_TZ_CACHE: tuple[str | None, int | None, int | None, str, ZoneInfo] = (
     _UTC,
 )
 
-app = FastAPI(title="Research workspace")
+app = FastAPI(title="Academiq")
 
 
 def _origin_tuple(value: str) -> tuple[str, str, int] | None:
@@ -159,19 +159,19 @@ def _days_until(value):
         return None
 
 
-# --- Professor outreach status colors (light-bg, dark-bg, light-text, dark-text)
-STATUS_COLORS: dict[str, tuple[str, str, str, str]] = {
-    "not_contacted": ("bg-gray-100", "dark:bg-gray-700/50", "text-gray-600", "dark:text-gray-300"),
-    "new": ("bg-gray-100", "dark:bg-gray-700/50", "text-gray-600", "dark:text-gray-300"),
-    "contacted": ("bg-blue-100", "dark:bg-blue-900/40", "text-blue-700", "dark:text-blue-300"),
-    "no_response": ("bg-yellow-100", "dark:bg-yellow-900/40", "text-yellow-700", "dark:text-yellow-300"),
-    "replied_template": ("bg-purple-100", "dark:bg-purple-900/40", "text-purple-700", "dark:text-purple-300"),
-    "replied_interested": ("bg-green-100", "dark:bg-green-900/40", "text-green-700", "dark:text-green-300"),
-    "replied_no_funding": ("bg-orange-100", "dark:bg-orange-900/40", "text-orange-700", "dark:text-orange-300"),
-    "replied_rejected": ("bg-red-100", "dark:bg-red-900/40", "text-red-700", "dark:text-red-300"),
-    "conditional_accept": ("bg-emerald-100", "dark:bg-emerald-900/40", "text-emerald-700", "dark:text-emerald-300"),
-    "needs_follow_up": ("bg-amber-100", "dark:bg-amber-900/40", "text-amber-700", "dark:text-amber-300"),
-    "withdrawn": ("bg-gray-200", "dark:bg-gray-700", "text-gray-500", "dark:text-gray-400"),
+# --- Professor outreach status colors (semantic tokens immune to Tailwind purge)
+STATUS_COLORS: dict[str, str] = {
+    "not_contacted": "pd-badge-neutral",
+    "new": "pd-badge-neutral",
+    "contacted": "pd-badge-info",
+    "no_response": "pd-badge-warn",
+    "replied_template": "pd-badge-info",
+    "replied_interested": "pd-badge-ok",
+    "replied_no_funding": "pd-badge-warn",
+    "replied_rejected": "pd-badge-danger",
+    "conditional_accept": "pd-badge-ok",
+    "needs_follow_up": "pd-badge-warn",
+    "withdrawn": "pd-badge-neutral",
 }
 
 STATUS_LABELS: dict[str, str] = {
@@ -188,13 +188,78 @@ STATUS_LABELS: dict[str, str] = {
     "withdrawn": "Withdrawn",
 }
 
-REC_COLORS: dict[str, tuple[str, str, str, str]] = {
-    "MUST APPLY": ("bg-green-100", "dark:bg-green-900/50", "text-green-800", "dark:text-green-300"),
-    "GOOD FIT": ("bg-sky-100", "dark:bg-sky-900/50", "text-sky-800", "dark:text-sky-300"),
-    "MEDIUM FIT": ("bg-amber-100", "dark:bg-amber-900/50", "text-amber-800", "dark:text-amber-300"),
-    "BACKUP / LOW FIT": ("bg-gray-100", "dark:bg-gray-700/50", "text-gray-600", "dark:text-gray-300"),
-    "DO NOT APPLY": ("bg-red-100", "dark:bg-red-900/50", "text-red-800", "dark:text-red-300"),
+REC_COLORS: dict[str, str] = {
+    "MUST APPLY": "pd-badge-ok",
+    "GOOD FIT": "pd-badge-info",
+    "MEDIUM FIT": "pd-badge-warn",
+    "BACKUP / LOW FIT": "pd-badge-neutral",
+    "DO NOT APPLY": "pd-badge-danger",
 }
+
+_TRACK_DISPLAY: dict[str, str] = {
+    "phd": "PhD",
+    "masters": "MSc",
+    "master": "MSc",
+    "msc": "MSc",
+    "both": "MSc + PhD",
+    "postdoc": "Postdoc",
+    "undergrad": "BSc",
+    "bachelor": "BSc",
+}
+
+
+def _track_label(value: str | None) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return "-"
+    return _TRACK_DISPLAY.get(raw.lower(), raw.replace("_", " ").capitalize())
+
+
+def _safe_discovery_stats() -> dict[str, int]:
+    try:
+        conn = _discovery_conn()
+        try:
+            st = dstore.candidate_stats(conn)
+            return {
+                "total": int(st.get("total", 0)),
+                "pending": int(st.get("pending", 0)),
+                "needs_review": int(st.get("needs_review", 0)),
+            }
+        finally:
+            conn.close()
+    except Exception:
+        return {"total": 0, "pending": 0, "needs_review": 0}
+
+
+def _safe_scholarship_stats() -> dict[str, int]:
+    try:
+        st = sdb.stats()
+        return {
+            "total": int(st.get("total", 0)),
+            "open": int(st.get("open", 0)),
+            "internships": int(st.get("internships", 0)),
+            "internships_open": int(st.get("internships_open", 0)),
+        }
+    except Exception:
+        return {"total": 0, "open": 0, "internships": 0, "internships_open": 0}
+
+
+def _get_nav_counts() -> dict[str, int]:
+    disc = _safe_discovery_stats()
+    try:
+        follow_ups = len(db.get_follow_up_professors(21, False))
+    except Exception:
+        follow_ups = 0
+    try:
+        confirmations = len(db.get_pending_confirmations())
+    except Exception:
+        confirmations = 0
+    return {
+        "review_queue": disc["pending"] + disc["needs_review"],
+        "follow_ups": follow_ups,
+        "confirmations": confirmations,
+    }
+
 
 STAGE_LABELS: dict[str, str] = {
     "triaged": "Awaiting Review",
@@ -204,7 +269,9 @@ STAGE_LABELS: dict[str, str] = {
 }
 
 templates.env.filters["local_ts"] = _format_local_ts
+templates.env.filters["track_label"] = _track_label
 templates.env.globals["display_tz_label"] = _display_tz_label
+templates.env.globals["get_nav_counts"] = _get_nav_counts
 templates.env.filters["days_until"] = _days_until
 from ..discovery.normalize import safe_href as _safe_href, safe_mailto as _safe_mailto
 templates.env.filters["safe_href"] = _safe_href
@@ -346,11 +413,13 @@ def home(request: Request):
     stats = db.retry_once_on_lock(db.get_pipeline_stats, ih)
     confirmations = db.retry_once_on_lock(db.get_pending_confirmations)
     followups = db.retry_once_on_lock(db.get_follow_up_professors, 21, ih)
-    deadlines_rows = db.retry_once_on_lock(db.get_upcoming_application_deadlines, 8, ih)
-    open_apps = db.retry_once_on_lock(db.get_open_applications, 8, ih)
+    deadlines_rows = db.retry_once_on_lock(db.get_upcoming_application_deadlines, 5, ih)
+    open_apps = db.retry_once_on_lock(db.get_open_applications, 5, ih)
     positions_rows, _ = db.retry_once_on_lock(db.get_positions, filter_status="new", limit=5,
                                               include_hidden=ih)
     tasks = db.retry_once_on_lock(db.get_agent_tasks, limit=6)
+    disc_stats = _safe_discovery_stats()
+    sch_stats = _safe_scholarship_stats()
 
     return templates.TemplateResponse(
         request,
@@ -365,6 +434,8 @@ def home(request: Request):
             "open_apps": open_apps,
             "positions_new": positions_rows,
             "tasks": tasks,
+            "disc_stats": disc_stats,
+            "sch_stats": sch_stats,
         },
     )
 
