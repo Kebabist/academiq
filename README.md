@@ -62,7 +62,7 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 ## Features
 
 - **Faculty import and scoring:** pull CS faculty from CSRankings with country and region filters, generate DBLP publication digests with `academiq digest`, and store validated scoring judgments that require sourced evidence quotes via `academiq apply`.
-- **Academic Intelligence / Discovery Center:** collect candidate professors, institutions, scholarships, and internships from OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS, and configured official pages. Candidates enter a staging queue with identity matching, provenance, degree-track classification (`masters`, `phd`, `both`), and bulk review actions before entering main tables.
+- **Academic Intelligence / Discovery Center:** collect candidate professors, institutions, scholarships, funding programmes, and internships from OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS (with conservative internship classification), custom SSRF/XXE-safe RSS/Atom feeds, and configured official pages (including 13 curated opt-in sources). Candidates enter a staging queue with canonical-URL dedup, merged provenance, neutral profile-aware eligibility, evidence-based cycle status (`open`, `upcoming`, `expired`, `undated`), and human review before entering main tables. See [docs/discovery.md](docs/discovery.md).
 - **Scholarships and funding tracker:** track tuition-only vs. stipend funding components, separate required documents from completion status, manage timezone-aware deadlines, link supervisors, and import or export CSV, JSON, XLSX, and Markdown snapshots.
 - **Internships and applications:** manage research internships, application stages, university tier boards, world map country views, hidden-country filters, and overdue follow-ups.
 - **Human-in-the-loop outreach:** queue paper fetches and email drafts per professor. Drafts save to Gmail Drafts and nothing sends automatically. Optional Gmail scanning classifies incoming replies and queues suggestions for manual confirmation.
@@ -84,9 +84,10 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 | `academiq worker gmail-scan [--dry-run]` | Classify Gmail replies into the confirmation queue |
 | `academiq setup-gmail [--client-secret FILE]` | Run one-time Gmail OAuth setup |
 | `academiq discovery run [--source ID] [--track masters\|phd\|both] [--due] [--limit N]` | Collect discovery candidates into the staging queue |
-| `academiq discovery status` / `sources` | Show collector health, schedules, and run history |
+| `academiq discovery status` / `sources [--json]` | Show collector health, next due time, categories, and run history |
+| `academiq discovery add-source` / `remove-source` | Register or remove custom `official_page` or `rss_feed` sources |
 | `academiq discovery review [--status ...] [--track ...] [--candidate ID] [--action ...]` | Inspect or resolve queued candidates |
-| `academiq discovery schedule` / `scheduler` | Run due collectors or print/install OS scheduler commands |
+| `academiq discovery schedule [--run-once]` / `scheduler` | Run due collectors or print/install OS scheduler commands |
 | `academiq scholarships import` / `export` | Import research files idempotently or export CSV/JSON/XLSX/Markdown |
 | `academiq audit` | Run a read-only database quality report |
 | `academiq migrate [--no-backup]` | Apply pending additive database migrations |
@@ -133,6 +134,7 @@ topics = []
 tracks = ["masters", "phd"]
 target_countries = []
 contact_email = ""          # optional polite-pool address for OpenAlex/Crossref
+citizenship = ""            # optional; leave empty for nationality-neutral eligibility checks
 ```
 
 Environment variables:
@@ -191,6 +193,7 @@ First clean public release of Academiq, built on the `sahroush/profdash` v0.2.0 
 
 ## Documentation
 
+- [docs/discovery.md](docs/discovery.md): automatic scholarship & internship discovery, custom feeds, scheduling, and safeguards
 - [docs/setup.md](docs/setup.md): installation and first workspace setup
 - [docs/scoring.md](docs/scoring.md): DBLP digest generation and AI-assisted scoring prompts
 - [docs/gmail.md](docs/gmail.md): optional Gmail OAuth and reply scanning setup

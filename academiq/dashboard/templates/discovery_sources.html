@@ -4,12 +4,56 @@
 <div class="pd-page-head">
  <div>
  <h1>Discovery sources and collection runs</h1>
- <p class="text-sm text-muted mt-1">Connector registry, schedules, and isolated error reporting. Credentials come from environment variables, never this table.</p>
+ <p class="text-sm text-muted mt-1">Connector registry, schedules, custom feeds, and isolated error reporting. Credentials come from environment variables, never this table.</p>
  </div>
  <div class="pd-head-actions"><a href="/discovery" class="pd-btn">Overview</a><a href="/discovery/queue" class="pd-btn">Review queue</a></div>
 </div>
 {% if error %}<div class="pd-banner pd-banner-error" role="alert">{{ error }}</div>{% endif %}
 {% if ran %}<div class="pd-banner pd-banner-info" role="status">{{ 'Source settings saved.' if ran == 'saved' else ran }}</div>{% endif %}
+
+<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+ <div class="flex flex-wrap items-center gap-2 text-xs">
+  <a href="/discovery/sources" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if not category and not state else '' }}">All ({{ total_sources or sources|length }})</a>
+  <a href="/discovery/sources?category=scholarship" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if category == 'scholarship' else '' }}">Scholarships</a>
+  <a href="/discovery/sources?category=internship" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if category == 'internship' else '' }}">Internships</a>
+  <a href="/discovery/sources?category=academic" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if category == 'academic' else '' }}">Academic APIs</a>
+  <a href="/discovery/sources?state=enabled" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if state == 'enabled' else '' }}">Enabled</a>
+  <a href="/discovery/sources?state=due" class="pd-btn pd-btn-sm {{ 'pd-btn-primary' if state == 'due' else '' }}">Due now</a>
+ </div>
+</div>
+
+<details class="bg-surface border border-line rounded-xl p-4 mb-5">
+ <summary class="cursor-pointer font-semibold text-sm">Add custom official page or RSS/Atom feed</summary>
+ <p class="text-xs text-muted mt-1 mb-3">Only public http/https URLs are permitted. Private networks, localhost, credentials in URLs, and redirects outside allowed hosts are blocked. Fetching respects robots.txt.</p>
+ <form method="post" action="/discovery/sources/add" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+  <label class="text-muted">Source ID (slug)<input name="source_id" required placeholder="e.g. my-uni-scholarships" pattern="[a-z0-9][a-z0-9_-]{1,48}" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted">Organization / name<input name="organization" required placeholder="e.g. Example University Scholarships" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted">Connector
+   <select name="connector" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
+    <option value="official_page">Official HTML page</option>
+    <option value="rss_feed">RSS / Atom feed</option>
+   </select>
+  </label>
+  <label class="text-muted sm:col-span-2 lg:col-span-3">URL(s) (one per line or comma-separated)<textarea name="urls" required rows="2" placeholder="https://www.example.edu/scholarships" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-surface2/50 border border-line text-sm"></textarea></label>
+  <label class="text-muted">Allowed hosts (optional)<input name="allowed_hosts" placeholder="example.edu, apply.example.edu" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted">Country hint (optional)<input name="country_hint" placeholder="e.g. Germany" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted">Schedule (days)<input name="schedule_days" value="7" type="number" step="0.5" min="0.1" max="365" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted sm:col-span-2">Keywords (optional, comma-separated)<input name="keywords" placeholder="machine learning, master, phd" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <fieldset class="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-4 pt-1">
+   <legend class="text-muted mb-1">Categories</legend>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="entity_types" value="scholarship" checked> Scholarships</label>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="entity_types" value="funding"> Funding</label>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="entity_types" value="internship" checked> Internships</label>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="entity_types" value="programme"> Programmes</label>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="entity_types" value="research_position"> Research positions</label>
+  </fieldset>
+  <div class="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-4 pt-1">
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="official" value="1"> Official institutional source</label>
+   <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="enabled" value="1"> Enable for due runs immediately</label>
+   <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm ml-auto">Add source</button>
+  </div>
+ </form>
+</details>
 
 {% if runs %}
 <div class="bg-surface border border-line rounded-xl p-4 mb-5">
@@ -23,7 +67,7 @@
  <td class="py-1 pr-3 font-mono text-xs">{{ r.id }}</td>
  <td class="py-1 pr-3 text-xs">{{ r.source_id }}</td>
  <td class="py-1 pr-3 text-xs">{{ r.trigger }}</td>
- <td class="py-1 pr-3 text-xs {{ 'pd-danger' if r.status == 'failed' else 'pd-ok' }}">{{ r.status }}</td>
+ <td class="py-1 pr-3 text-xs {{ 'pd-danger' if r.status == 'failed' else ('pd-warn' if r.status == 'completed_with_errors' else 'pd-ok') }}">{{ r.status }}</td>
  <td class="py-1 pr-3 text-xs text-muted">{{ r.started_at }}</td>
  <td class="py-1 pr-3 text-xs text-muted">{{ r.finished_at or '-' }}</td>
  <td class="py-1 text-xs text-muted break-words">{{ r.error or (r.stats.candidates ~ ' candidates, ' ~ r.stats.inserted ~ ' new, ' ~ r.stats.flagged ~ ' flagged') }}</td>
@@ -35,6 +79,7 @@
 </div>
 {% endif %}
 
+{% if sources %}
 <div class="space-y-3">
 {% for s in sources %}
 <div class="bg-surface border border-line rounded-xl p-4">
@@ -44,14 +89,18 @@
  <h2 class="font-semibold">{{ s.organization }}</h2>
  <span class="font-mono text-xs text-muted">{{ s.id }}</span>
  <span class="text-xs px-1.5 py-0.5 rounded border border-line">{{ 'official' if s.official else 'metadata / third-party' }}</span>
+ {% if s.is_custom %}<span class="text-xs px-1.5 py-0.5 rounded border border-line text-muted">custom</span>{% endif %}
  <span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok' if s.enabled else 'bg-surface2 text-muted' }}">{{ 'enabled' if s.enabled else 'disabled' }}</span>
+ {% if s.enabled %}<span class="pd-badge {{ 'bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if s.is_due else 'bg-surface2 text-muted' }}">{{ 'due now' if s.is_due else 'next: ' ~ (s.next_due_at or '-') }}</span>{% endif %}
  </div>
- <div class="text-xs text-muted mt-1">{{ s.source_type }} · connector {{ s.connector }} · reliability {{ s.reliability }} · schedule every {{ s.schedule_days }} day(s)</div>
- <div class="text-xs text-muted mt-1">Supports: {% if s.supported_entities_list %}{% for et in s.supported_entities_list %}{{ entity_labels.get(et, et) }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}{{ s.supported_entities }}{% endif %} · {{ s.coverage }}</div>
- <div class="text-xs text-muted mt-1">Access: {{ s.access_requirements }} · Rate: {{ s.rate_limit }}{% if s.api_key_env %} · env var: <span class="font-mono">{{ s.api_key_env }}</span>{% endif %}</div>
+ <div class="text-xs text-muted mt-1">{{ s.source_type }} &middot; connector {{ s.connector }} &middot; reliability {{ s.reliability }} &middot; schedule every {{ s.schedule_days }} day(s)</div>
+ <div class="text-xs text-muted mt-1">Supports: {% if s.supported_entities_list %}{% for et in s.supported_entities_list %}{{ entity_labels.get(et, et) }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}{{ s.supported_entities }}{% endif %} &middot; {{ s.coverage }}</div>
+ <div class="text-xs text-muted mt-1">Access: {{ s.access_requirements }} &middot; Rate: {{ s.rate_limit }}{% if s.api_key_env %} &middot; env var: <span class="font-mono">{{ s.api_key_env }}</span>{% endif %}{% if s.allowed_hosts %} &middot; hosts: <span class="font-mono">{{ s.allowed_hosts }}</span>{% endif %}</div>
+ {% if s.urls %}<div class="text-xs text-muted mt-1 break-all">URLs: {{ s.urls|join(', ') }}</div>{% endif %}
  {% if s.last_success_at %}<div class="text-xs pd-ok mt-1">Last success: {{ s.last_success_at }}</div>{% endif %}
  {% if s.last_failure_at %}<div class="text-xs pd-danger mt-1 break-words">Last failure: {{ s.last_failure_at }} - {{ s.last_error }}</div>{% endif %}
  </div>
+ <div class="flex flex-wrap items-center gap-2">
  <form method="post" action="/discovery/sources/{{ s.id }}/run" class="flex items-center gap-2">
  <select name="track" aria-label="Degree track for {{ s.id }}" class="h-8 px-2 rounded-lg bg-surface2/50 border border-line text-xs">
  <option value="both">Both</option>
@@ -60,19 +109,35 @@
  </select>
  <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Collect now</button>
  </form>
+ {% if s.is_custom %}
+ <form method="post" action="/discovery/sources/{{ s.id }}/delete" onsubmit="return confirm('Delete custom source {{ s.id }}?');">
+ <button type="submit" class="pd-btn pd-btn-danger pd-btn-sm">Delete</button>
+ </form>
+ {% endif %}
+ </div>
  </div>
  <form method="post" action="/discovery/sources/{{ s.id }}/update" class="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end border-t border-line pt-3">
  <label class="text-xs text-muted">Enabled
  <span class="flex items-center gap-2 mt-1"><input type="hidden" name="enabled" value="0"><input type="checkbox" name="enabled" value="1" aria-label="Active" {{ 'checked' if s.enabled }} class="rounded border-line"> active</span>
  </label>
  <label class="text-xs text-muted">Schedule (days)<input name="schedule_days" value="{{ s.schedule_days }}" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ {% if s.connector in ('official_page', 'rss_feed') %}
+ <label class="text-xs text-muted">Keywords (comma-separated)<input name="keywords" value="{{ s.keywords|join(', ') }}" placeholder="optional filter" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ {% else %}
  <label class="text-xs text-muted">Default query<input name="default_query" value="{{ s.default_query }}" placeholder="e.g. machine learning" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ {% endif %}
  <button type="submit" class="pd-btn pd-btn-sm">Save source</button>
  </form>
  {% if history.get(s.id) %}
- <div class="mt-2 text-xs text-muted">Last runs: {% for r in history.get(s.id) %}#{{ r.id }} {{ r.status }} ({{ r.started_at }}){% if not loop.last %} · {% endif %}{% endfor %}</div>
+ <div class="mt-2 text-xs text-muted">Last runs: {% for r in history.get(s.id) %}#{{ r.id }} {{ r.status }} ({{ r.started_at }}){% if not loop.last %} &middot; {% endif %}{% endfor %}</div>
  {% endif %}
 </div>
 {% endfor %}
 </div>
+{% else %}
+<div class="rounded-xl border border-line bg-surface pd-empty">
+ <p class="text-sm">No sources match this filter.</p>
+ <p class="text-xs mt-1"><a href="/discovery/sources" class="text-accent hover:underline">Show all sources</a>.</p>
+</div>
+{% endif %}
 {% endblock %}

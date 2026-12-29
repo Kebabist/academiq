@@ -67,6 +67,7 @@ class Discovery:
     tracks: list[str] = field(default_factory=lambda: ["masters", "phd"])
     target_countries: list[str] = field(default_factory=list)
     contact_email: str = ""
+    citizenship: str = ""  # optional; empty keeps eligibility checks nationality-neutral
 
 
 @dataclass
@@ -202,5 +203,6 @@ def load_profile(path: str | Path | None = None) -> Profile:
         tracks=tracks,
         target_countries=[str(c).strip() for c in d.get("target_countries", []) if str(c).strip()],
         contact_email=str(d.get("contact_email", "") or "").strip(),
+        citizenship=str(d.get("citizenship", "") or "").strip(),
     )
     return prof

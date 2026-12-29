@@ -1497,7 +1497,8 @@ def discovery_queue_page(request: Request):
     qp = request.query_params
     filters = {}
     for key in ("entity_type", "review_status", "source_id", "match_confidence", "country",
-                "duplicate_only", "research_only", "verification", "degree_track"):
+                "duplicate_only", "research_only", "verification", "degree_track",
+                "opportunity_status", "has_deadline", "sort"):
         v = (qp.get(key) or "").strip()
         if v:
             filters[key] = v
@@ -1515,6 +1516,7 @@ def discovery_queue_page(request: Request):
             "match_confidence": ["new", "possible", "confident"],
             "country": countries,
             "degree_track": list(dstore.VALID_DEGREE_TRACKS),
+            "opportunity_status": ["active", *dstore.VALID_OPPORTUNITY_STATUSES],
         }
     finally:
         conn.close()
@@ -1522,6 +1524,7 @@ def discovery_queue_page(request: Request):
         "rows": rows, "stats": stats, "options": options, "filters": filters, "search": search,
         "entity_labels": dstore.ENTITY_LABELS, "status_labels": dstore.STATUS_LABELS,
         "track_labels": dstore.DEGREE_TRACK_LABELS,
+        "opportunity_labels": {"active": "Active (excl. expired)", **dstore.OPPORTUNITY_STATUS_LABELS},
         "error": qp.get("error", ""),
     })
 
@@ -1539,6 +1542,7 @@ def discovery_candidate_page(request: Request, candidate_id: int):
     return templates.TemplateResponse(request, "discovery_candidate.html", {
         "c": cand, "entity_labels": dstore.ENTITY_LABELS, "status_labels": dstore.STATUS_LABELS,
         "track_labels": dstore.DEGREE_TRACK_LABELS, "track_options": list(dstore.VALID_DEGREE_TRACKS),
+        "opportunity_labels": dstore.OPPORTUNITY_STATUS_LABELS,
         "error": request.query_params.get("error", ""),
         "saved": request.query_params.get("saved") == "1",
     })
@@ -1595,19 +1599,76 @@ def discovery_queue_bulk_action(request: Request, action: str = Form(...), note:
 @app.get("/discovery/sources", response_class=HTMLResponse)
 def discovery_sources_page(request: Request):
     _local_only(request)
+    category = (request.query_params.get("category") or "").strip().lower()
+    state = (request.query_params.get("state") or "").strip().lower()
     conn = _discovery_conn()
     try:
-        sources = dstore.list_sources(conn)
+        all_sources = dstore.list_sources(conn)
+        sources = all_sources
+        if category == "scholarship":
+            sources = [s for s in sources if any(e in ("scholarship", "funding") for e in s.get("supported_entities_list", []))]
+        elif category == "internship":
+            sources = [s for s in sources if "internship" in s.get("supported_entities_list", [])]
+        elif category == "academic":
+            sources = [s for s in sources if any(e in ("university", "professor", "research_output", "research_position", "programme") for e in s.get("supported_entities_list", []))]
+        if state == "enabled":
+            sources = [s for s in sources if s.get("enabled")]
+        elif state == "disabled":
+            sources = [s for s in sources if not s.get("enabled")]
+        elif state == "due":
+            sources = [s for s in sources if s.get("is_due")]
         runs = dstore.recent_runs(conn, 30)
         history = {s["id"]: dstore.source_history(conn, s["id"], 5) for s in sources}
     finally:
         conn.close()
     return templates.TemplateResponse(request, "discovery_sources.html", {
-        "sources": sources, "runs": runs, "history": history,
+        "sources": sources, "total_sources": len(all_sources), "runs": runs, "history": history,
         "entity_labels": dstore.ENTITY_LABELS,
+        "category": category, "state": state,
         "error": request.query_params.get("error", ""),
         "ran": request.query_params.get("ran", ""),
     })
+
+
+@app.post("/discovery/sources/add")
+async def discovery_source_add(request: Request):
+    _local_only(request)
+    form = await request.form()
+    entity_types = [str(v).strip() for v in form.getlist("entity_types") if str(v).strip()]
+    conn = _discovery_conn()
+    try:
+        ok, msg = dstore.add_custom_source(
+            conn,
+            source_id=str(form.get("source_id") or ""),
+            organization=str(form.get("organization") or ""),
+            urls=str(form.get("urls") or ""),
+            connector=str(form.get("connector") or "official_page").strip(),
+            entity_types=entity_types,
+            allowed_hosts=str(form.get("allowed_hosts") or ""),
+            schedule_days=str(form.get("schedule_days") or "7"),
+            country_hint=str(form.get("country_hint") or ""),
+            keywords=str(form.get("keywords") or ""),
+            official=1 if str(form.get("official") or "0").strip() == "1" else 0,
+            enabled=1 if str(form.get("enabled") or "0").strip() == "1" else 0,
+        )
+    finally:
+        conn.close()
+    if not ok:
+        return _error_redirect("/discovery/sources", msg)
+    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+
+
+@app.post("/discovery/sources/{source_id}/delete")
+def discovery_source_delete(request: Request, source_id: str):
+    _local_only(request)
+    conn = _discovery_conn()
+    try:
+        ok, msg = dstore.delete_custom_source(conn, source_id)
+    finally:
+        conn.close()
+    if not ok:
+        return _error_redirect("/discovery/sources", msg)
+    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/update")
@@ -1617,14 +1678,29 @@ async def discovery_source_update(request: Request, source_id: str):
     enabled = str(form.get("enabled") or "0")
     schedule_days = str(form.get("schedule_days") or "")
     default_query = str(form["default_query"]) if "default_query" in form else None
+    allowed_hosts = str(form["allowed_hosts"]) if "allowed_hosts" in form else None
+    urls = str(form["urls"]) if "urls" in form else None
+    keywords = str(form["keywords"]) if "keywords" in form else None
+    country_hint = str(form["country_hint"]) if "country_hint" in form else None
     try:
         days = float(schedule_days) if schedule_days.strip() else None
     except ValueError:
         return _error_redirect("/discovery/sources", "Schedule days must be a number.")
     conn = _discovery_conn()
     try:
-        ok = dstore.update_source(conn, source_id, enabled=enabled.strip() == "1", schedule_days=days,
-                                  default_query=default_query)
+        ok = dstore.update_source(
+            conn,
+            source_id,
+            enabled=enabled.strip() == "1",
+            schedule_days=days,
+            default_query=default_query,
+            allowed_hosts=allowed_hosts,
+            urls=urls,
+            keywords=keywords,
+            country_hint=country_hint,
+        )
+    except dstore.dhttp.HttpError as exc:
+        return _error_redirect("/discovery/sources", f"Invalid source URL or allowed_hosts: {exc.body}")
     finally:
         conn.close()
     if not ok:

@@ -81,16 +81,100 @@ def _applications_scholarship_link(conn: sqlite3.Connection) -> None:
 
 
 def _discovery_schema(conn: sqlite3.Connection) -> None:
-    """Add academic-intelligence discovery staging tables and degree-track columns."""
+    """Add academic-intelligence discovery staging tables, degree-track, and opportunity metadata columns."""
     for stmt in schema.DISCOVERY_DDL:
         conn.execute(stmt)
-    if _table_exists(conn, "discovery_candidates") and not _column_exists(conn, "discovery_candidates", "degree_track"):
-        conn.execute("ALTER TABLE discovery_candidates ADD COLUMN degree_track TEXT NOT NULL DEFAULT 'unknown'")
-        _backfill_discovery_tracks(conn)
+    if _table_exists(conn, "discovery_sources"):
+        if not _column_exists(conn, "discovery_sources", "allowed_hosts"):
+            conn.execute("ALTER TABLE discovery_sources ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT ''")
+        if not _column_exists(conn, "discovery_sources", "is_custom"):
+            conn.execute("ALTER TABLE discovery_sources ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0")
+    if _table_exists(conn, "discovery_candidates"):
+        if not _column_exists(conn, "discovery_candidates", "degree_track"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN degree_track TEXT NOT NULL DEFAULT 'unknown'")
+            _backfill_discovery_tracks(conn)
+        if not _column_exists(conn, "discovery_candidates", "application_url"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN application_url TEXT")
+        if not _column_exists(conn, "discovery_candidates", "deadline_date"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN deadline_date TEXT")
+        if not _column_exists(conn, "discovery_candidates", "opportunity_status"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN opportunity_status TEXT NOT NULL DEFAULT 'undated'")
+        if not _column_exists(conn, "discovery_candidates", "first_seen_at"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN first_seen_at TEXT")
+        if not _column_exists(conn, "discovery_candidates", "last_seen_at"):
+            conn.execute("ALTER TABLE discovery_candidates ADD COLUMN last_seen_at TEXT")
+        _backfill_discovery_opportunity_metadata(conn)
     if _table_exists(conn, "discovery_runs") and not _column_exists(conn, "discovery_runs", "track_filter"):
         conn.execute("ALTER TABLE discovery_runs ADD COLUMN track_filter TEXT DEFAULT 'both'")
     for stmt in schema.DISCOVERY_INDEXES:
         conn.execute(stmt)
+
+
+def _backfill_discovery_opportunity_metadata(conn: sqlite3.Connection) -> None:
+    """Conservatively backfill first_seen_at, last_seen_at, deadline_date, and opportunity_status.
+
+    Only fills blank/default fields from already-stored columns and relevance_json;
+    never fabricates historical observations or overwrites existing values.
+    """
+    import json
+    from .discovery import normalize as N
+
+    conn.execute(
+        "UPDATE discovery_candidates SET first_seen_at = discovered_at "
+        "WHERE (first_seen_at IS NULL OR first_seen_at = '') AND discovered_at IS NOT NULL AND discovered_at != ''"
+    )
+    conn.execute(
+        "UPDATE discovery_candidates SET last_seen_at = COALESCE(NULLIF(updated_at, ''), discovered_at) "
+        "WHERE (last_seen_at IS NULL OR last_seen_at = '') AND (updated_at IS NOT NULL OR discovered_at IS NOT NULL)"
+    )
+    rows = conn.execute(
+        "SELECT id, entity_type, summary, relevance_json, payload_json, application_url, deadline_date, opportunity_status "
+        "FROM discovery_candidates"
+    ).fetchall()
+    valid_statuses = {"open", "upcoming", "expired", "undated"}
+    for r in rows:
+        cid, et, summary, rel_raw, payload_raw, cur_app, cur_dl, cur_status = r
+        try:
+            rel = json.loads(rel_raw or "{}")
+            if not isinstance(rel, dict):
+                rel = {}
+        except Exception:
+            rel = {}
+        try:
+            payload = json.loads(payload_raw or "{}")
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        dls = rel.get("deadline_signals") or []
+        opp = (
+            N.classify_opportunity_status(dls, str(summary or ""))
+            if (et in ("scholarship", "funding", "internship", "research_position", "programme") and (dls or summary))
+            else {"status": "undated", "deadline_date": None}
+        )
+        new_dl = cur_dl or opp.get("deadline_date")
+        new_status = cur_status if cur_status in valid_statuses else "undated"
+        if new_status == "undated":
+            stored_status = str(rel.get("opportunity_status") or "").strip().lower()
+            if stored_status in valid_statuses and stored_status != "undated":
+                new_status = stored_status
+            elif opp["status"] in valid_statuses:
+                new_status = opp["status"]
+        updates = []
+        params = []
+        if new_dl and not cur_dl:
+            updates.append("deadline_date=?")
+            params.append(new_dl)
+        if new_status != (cur_status or "undated"):
+            updates.append("opportunity_status=?")
+            params.append(new_status)
+        app_u = str(payload.get("application_url") or "").strip()[:1000]
+        if app_u and not cur_app:
+            updates.append("application_url=?")
+            params.append(app_u)
+        if updates:
+            params.append(cid)
+            conn.execute(f"UPDATE discovery_candidates SET {', '.join(updates)} WHERE id=?", params)
 
 
 def _backfill_discovery_tracks(conn: sqlite3.Connection) -> None:
@@ -527,7 +611,7 @@ STEPS = [
     ("legacy-status-rename", _legacy_status_rename, 1),
     ("normalize-rec-dashes", _normalize_rec_dashes, 1),
     ("scholarships-funding-schema", _scholarships_schema, 1),
-    ("academic-intelligence-discovery", _discovery_schema, 4),
+    ("academic-intelligence-discovery", _discovery_schema, 5),
     ("enable-discovery-sources", _enable_discovery_sources, 2),
     ("discovery-and-professor-constraints", _discovery_constraints, 3),
     ("p0-foreign-keys", _foreign_keys_schema, 1),

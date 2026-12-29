@@ -13,8 +13,28 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
-from ..normalize import extract_degree_levels, norm_text, normalize_tracks
+from ..countries import canonical_country, known_country_names
+from ..normalize import extract_degree_levels, extract_internship_details, norm_text, normalize_tracks
 from .base import BaseConnector, ConnectorContext, ConnectorError
+
+_INTERNSHIP_TITLE_RE = re.compile(
+    r"\b(internships?|trainee(?:ship)?|summer\s+(?:student|research)|student\s+placement)\b|\bintern\b",
+    re.I,
+)
+_INTERN_FALSE_POS_RE = re.compile(r"\b(internal|international)\b", re.I)
+
+
+def _is_internship_title(title: str) -> bool:
+    cleaned = _INTERN_FALSE_POS_RE.sub(" ", str(title or ""))
+    return bool(_INTERNSHIP_TITLE_RE.search(cleaned))
+
+
+def _detect_country(text: str) -> str:
+    low = norm_text(text).lower()
+    for name in sorted(known_country_names(), key=len, reverse=True):
+        if len(name) >= 4 and re.search(rf"\b{re.escape(name.lower())}\b", low):
+            return canonical_country(name)
+    return ""
 
 
 class _JobsParser(HTMLParser):
@@ -37,6 +57,8 @@ class _JobsParser(HTMLParser):
                 self._article_buf = []
                 self._article_links = []
             self._article_depth += 1
+        elif self._article_depth > 0 and tag in ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "span", "td", "a"):
+            self._article_buf.append(" ")
         if tag == "a":
             self.in_a = True
             self.href = attr_map.get("href", "")
@@ -175,20 +197,28 @@ class EuraxessJobsConnector(BaseConnector):
                 if len(out) >= limit:
                     self.truncated += 1
                     continue
+                is_intern = _is_internship_title(title)
+                entity_type = "internship" if is_intern else "research_position"
+                detected_country = _detect_country(combined_text)
+                payload = {
+                    "source_api": "euraxess",
+                    "url": href,
+                    "euraxess_facet": facet or "none",
+                    "degree_signals": deg,
+                    "official_source": True,
+                }
+                if is_intern:
+                    payload["internship_details"] = extract_internship_details(combined_text)
                 out.append(self.candidate(
-                    entity_type="research_position",
+                    entity_type=entity_type,
                     external_id=href.rstrip("/").split("/")[-1],
                     name=title,
                     organization="EURAXESS listing",
+                    country=detected_country,
                     url=href,
                     summary=combined_text[:1500],
                     degree_track=detected_track,
-                    payload={
-                        "source_api": "euraxess",
-                        "url": href,
-                        "euraxess_facet": facet or "none",
-                        "degree_signals": deg,
-                    },
+                    payload=payload,
                     evidence=[{"url": href, "excerpt": combined_text[:800], "access_date": ctx.access_date}],
                     confidence=0.6,
                 ))

@@ -26,7 +26,7 @@ def discovery_settings() -> dict[str, Any]:
     try:
         prof = load_profile()
     except FileNotFoundError:
-        return {"topics": [], "tracks": ("masters", "phd"), "target_countries": [], "contact_email": ""}
+        return {"topics": [], "tracks": ("masters", "phd"), "target_countries": [], "contact_email": "", "citizenship": ""}
     except Exception as exc:
         raise ValueError(f"Invalid profile.toml: {exc}") from exc
     out_topics: list[str] = []
@@ -39,7 +39,14 @@ def discovery_settings() -> dict[str, Any]:
     tracks = N.normalize_tracks(getattr(prof.discovery, "tracks", None))
     countries = [canonical_country(c) for c in (getattr(prof.discovery, "target_countries", []) or []) if str(c).strip()]
     contact_email = str(getattr(prof.discovery, "contact_email", "") or "").strip()
-    return {"topics": out_topics, "tracks": tracks, "target_countries": countries, "contact_email": contact_email}
+    citizenship = str(getattr(prof.discovery, "citizenship", "") or "").strip()
+    return {
+        "topics": out_topics,
+        "tracks": tracks,
+        "target_countries": countries,
+        "contact_email": contact_email,
+        "citizenship": citizenship,
+    }
 
 
 def research_topics() -> list[str]:
@@ -126,6 +133,7 @@ def run_source(
                 "q": q,
                 "tracks": list(effective_tracks),
                 "entity_types": sorted(str(x) for x in (cfg.get("entity_types") or [])),
+                "keywords": sorted(str(x) for x in (cfg.get("keywords") or [])),
                 "limit": max(1, int(limit)),
             }, sort_keys=True)
             etags = {
@@ -146,6 +154,8 @@ def run_source(
                 extra={"etags": etags, "last_modified": lastmods},
                 tracks=effective_tracks,
                 topics=effective_topics,
+                target_countries=tuple(settings["target_countries"]),
+                citizenship=settings["citizenship"],
                 contact_email=settings["contact_email"],
                 mode=mode,
             )
@@ -204,7 +214,15 @@ def run_source(
                     track_bearing = raw["entity_type"] in ("programme", "scholarship", "funding", "internship", "research_position")
                     if raw.get("degree_track") and raw.get("degree_track") != "unknown":
                         meta["degree_track"] = raw["degree_track"]
-                    rel = N.score_relevance(raw["entity_type"], text, meta, target_tracks=effective_tracks)
+                    rel = N.score_relevance(
+                        raw["entity_type"],
+                        text,
+                        meta,
+                        target_tracks=effective_tracks,
+                        target_countries=settings["target_countries"],
+                        topics=settings["topics"],
+                        citizenship=settings["citizenship"],
+                    )
                     if not raw.get("degree_track") or raw.get("degree_track") == "unknown":
                         raw["degree_track"] = (rel.get("degree_track") or "unknown") if track_bearing else "unknown"
                     dup = store.resolve_duplicate(conn, raw, source_id, dedup_index=dedup_index)
@@ -352,6 +370,8 @@ def run_sources(
             results.append({"source_id": sid, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
     return {
         "runs": results,
+        "selected_sources": len(ids),
+        "due_only": bool(due),
         "completed": sum(1 for r in results if r.get("status") == "completed"),
         "completed_with_errors": sum(1 for r in results if r.get("status") == "completed_with_errors"),
         "failed": sum(1 for r in results if r.get("status") == "failed"),

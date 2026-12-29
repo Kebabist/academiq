@@ -44,3 +44,4 @@ topics = []               # e.g. ["machine learning", "computer vision", "medica
 tracks = ["masters", "phd"]  # target degree tracks: ["masters"], ["phd"], or ["masters", "phd"]
 target_countries = []     # optional country filter hints, e.g. ["Germany", "Switzerland"]
 contact_email = ""        # optional email for OpenAlex/Crossref polite pool (or set OPENALEX_MAILTO)
+citizenship = ""          # optional nationality for eligibility checks; leave empty for neutral checks

@@ -13,6 +13,12 @@ The live smoke tests in `tests/test_live_smoke.py` skip unless
 `ACADEMIQ_LIVE_SMOKE=1` is set. They also need network access to the public
 provider APIs.
 
+Deterministic offline tests for automatic scholarship and internship discovery
+(RSS/Atom feeds, XXE rejection, `allowed_hosts`, `robots.txt`, evidence-based
+opportunity status, neutral citizenship eligibility, cross-source dedup,
+migration v4 to v5, scheduling, CLI, and dashboard routes) live in
+`tests/test_auto_discovery_opportunities.py`.
+
 ## Browser tests
 
 `tests/test_browser_discovery.py` drives a real headless Chromium or Chrome
