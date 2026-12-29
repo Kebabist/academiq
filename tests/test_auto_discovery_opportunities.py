@@ -647,6 +647,20 @@ class AutoDiscoveryOpportunitiesTests(unittest.TestCase):
         self.assertTrue(is_due2)
         self.assertEqual(iso2, "2026-12-27T12:00:00Z")
 
+    def test_cmd_serve_sets_db_env_without_explicit_flag(self):
+        from argparse import Namespace
+        args = Namespace(db=None, host="127.0.0.1", port=8011, no_open=True)
+        prev_cwd = os.getcwd()
+        os.chdir(self.root)
+        os.environ.pop("ACADEMIQ_DB_PATH", None)
+        try:
+            with mock.patch("uvicorn.run") as m_run:
+                cli.cmd_serve(args)
+            self.assertEqual(os.environ.get("ACADEMIQ_DB_PATH"), str(self.db.resolve()))
+            m_run.assert_called_once()
+        finally:
+            os.chdir(prev_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

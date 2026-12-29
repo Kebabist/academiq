@@ -97,8 +97,7 @@ def cmd_serve(args):
     import uvicorn
     # validate DB up-front with a friendly error
     db_path = paths.find_db(args.db)
-    if args.db:
-        os.environ["ACADEMIQ_DB_PATH"] = str(db_path)
+    os.environ["ACADEMIQ_DB_PATH"] = str(db_path)
     # Apply pending additive migrations (with automatic backup) BEFORE opening browser or serving.
     try:
         applied = _ensure_migrated(db_path, quiet=True)
