@@ -1,10 +1,22 @@
 # Design Direction
 
-This file defines the visual direction for the Research workspace web UI
+This file defines the visual direction for the **Academiq** web UI
 (the FastAPI + Jinja2 + HTMX + Alpine dashboard in `academiq/dashboard/`).
-It replaces the earlier Academiq styling notes. The UI is brand-neutral until
-the product owner supplies a product name. It uses no invented wordmark, and
-the internal package, CLI, database and backup names stay unchanged.
+It extends the Reading Room direction with cohesive Academiq branding:
+the serif `A` monogram mark with a warm brass bookmark bar, the `Academiq`
+wordmark (`research workspace` subtitle), and the `{Page} · Academiq` title
+pattern.
+
+Dial: **`ENERGY 1 / RHYTHM 2 / MOTION 1`**.
+
+## Brand identity
+
+- **Product name:** `Academiq` (matches the `academiq` package, CLI, and default `academiq.sqlite` database).
+- **Mark:** Architectural serif `A` monogram inside a rounded ink-green square (`#144e48`, dark mode sage `#7ec7b8` with dark `#181d20` glyph) plus a single warm bookmark bar (`#e0a458` in light/favicon, `#144e48` in dark).
+- **Sidebar lockup:** Mark + `Academiq` (`pd-brand-name`) + `research workspace` (`pd-brand-sub`). The mobile drawer repeats the lockup; the mobile top bar stays compact with the mark only.
+- **Browser title:** `{Page} · Academiq` (fallback `Academiq`).
+- **Footer:** `Academiq · Local research workspace` on the left, timezone notice on the right.
+- **Internal identifiers:** `.pd-*` / `--pd-*` CSS prefixes remain unchanged internally to avoid unnecessary template churn.
 
 ## Visual direction: "Reading Room"
 
@@ -118,12 +130,16 @@ animations and smooth scrolling. No entrance animations, no parallax.
 - No capsule badge stacks, pill clusters or sparkle icons.
 - No arrows on every link or button.
 - No nested bordered cards for one piece of content.
-- No invented metrics, screenshots, logos or product names.
+- No invented metrics, screenshots, or decorative illustrations.
+- No emoji glyphs as UI icons; use crisp inline vector SVGs matching `_base.html`.
 - No em dash in user-facing copy.
 - No hidden-only mobile navigation: the menu has a visible icon and
   `aria-expanded` state; the drawer shows every destination.
-- No internal identifiers renamed for branding. `academiq` stays as package,
-  CLI, database file, config path and CSS file name.
+- No purged dynamic Tailwind color classes in Python dicts; use `.pd-badge-*`
+  semantic tokens in `academiq.css`.
+- No `bg-accent text-white` primary buttons (white fails contrast on dark-mode
+  `#7ec7b8`); use `.pd-btn .pd-btn-primary` or `text-surface`.
+- Internal `.pd-*` CSS prefixes stay unchanged for stability.
 
 ## AntiSlop delivery gate
 

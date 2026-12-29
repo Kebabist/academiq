@@ -1,4 +1,4 @@
-{% from "_macros.html" import status_badge, empty_state with context %}
+{% from "_macros.html" import status_badge, empty_state, icon with context %}
 <div id="confirmations-list" class="space-y-3">
  {% for c in items %}
  <div class="bg-surface border border-line rounded-xl shadow-sm p-4" x-data="{ editing: false }">
@@ -10,9 +10,10 @@
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-1.5 text-sm">
  {{ status_badge(c.current_status) }}
- <span class="text-muted"></span>
+ <span class="text-muted inline-flex" aria-hidden="true">{{ icon('arrow-right', 'pd-icon-sm') }}</span>
+ <span class="sr-only">to</span>
  {{ status_badge(c.status) }}
- {% if c.email %}{% set _em = c.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="text-xs text-muted hover:text-accent">&#9993; {{ c.email }}</a>{% else %}<span class="text-xs text-muted">&#9993; {{ c.email }}</span>{% endif %}{% endif %}
+ {% if c.email %}{% set _em = c.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="inline-flex items-center gap-1 text-xs text-muted hover:text-accent">{{ icon('mail', 'pd-icon-sm') }} {{ c.email }}</a>{% else %}<span class="inline-flex items-center gap-1 text-xs text-muted">{{ icon('mail', 'pd-icon-sm') }} {{ c.email }}</span>{% endif %}{% endif %}
  </div>
  {% if c.note %}<p class="text-sm text-muted mt-2 italic">&ldquo;{{ c.note }}&rdquo;</p>{% endif %}
  </div>
@@ -54,7 +55,7 @@
  <button type="button" @click="editing = false"
  class="h-8 px-3 rounded-lg border border-line text-xs hover:bg-surface2">Cancel</button>
  <button type="submit"
- class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors">
+ class="pd-btn pd-btn-primary pd-btn-sm">
  Save &amp; confirm
  </button>
  </div>

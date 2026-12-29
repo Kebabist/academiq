@@ -2,7 +2,7 @@
 {% from "_macros.html" import page_header with context %}
 {% from "_sch_macros.html" import vbadge, field, area, select, alert with context %}
 
-{% block title %}{{ it.id }} {{ it.position }} - Internships{% endblock %}
+{% block title %}{{ it.id }} {{ it.position }} · Internships · Academiq{% endblock %}
 
 {% block content %}
 {{ page_header(it.id ~ " · " ~ it.position, (it.organization or "") ~ (" · " ~ it.location if it.location else ""), back_href="/internships", back_label="Internships") }}
@@ -27,7 +27,7 @@
  {% set v = it %}
  {% include "_internship_fields.html" %}
  <div class="flex flex-wrap items-center gap-2">
- <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Save changes</button>
+ <button type="submit" class="pd-btn pd-btn-primary">Save changes</button>
  <a href="/internships" class="h-9 px-3 rounded-lg border border-line text-sm inline-flex items-center">Back to list</a>
  </div>
 </form>

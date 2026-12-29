@@ -1,4 +1,4 @@
-{% from "_macros.html" import page_header, card, empty_state with context %}
+{% from "_macros.html" import page_header, card, empty_state, icon with context %}
 {% set sel_classes = 'h-8 px-2 rounded-lg bg-surface border border-line text-xs max-w-[12rem]
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40' %}
 <div class="flex flex-wrap items-center gap-2 mb-4">
@@ -23,7 +23,7 @@
  <option value="{{ v }}" {{ 'selected' if filters.get('phd_recommendation') == v }}>{{ v }}</option>
  {% endfor %}
  </select>
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Apply</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Apply</button>
  {% if search or filters %}<a href="/universities" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>{% endif %}
 </div>
 
@@ -36,21 +36,21 @@
  class="block bg-surface border border-line rounded-xl p-4 shadow-sm hover:border-accent/50 transition-colors relative
  {{ 'border-[rgb(var(--pd-warn)/0.5)]' if g.normalized_name in favs }}">
  {% if g.normalized_name in favs %}
- <span class="absolute top-2 right-3 pd-warn text-sm" title="Favorited">★</span>
+ <span class="absolute top-2.5 right-3 pd-warn inline-flex" title="Favorited"><span class="sr-only">Favorited</span>{{ icon('star', 'pd-icon-sm') }}</span>
  {% endif %}
  {% if g.normalized_name in uni_tiers %}
  {% set ts = TIER_STYLES[uni_tiers[g.normalized_name]] %}
- <span class="absolute top-2 right-11 inline-flex items-center justify-center h-5 w-5 rounded {{ ts[0] }} {{ ts[1] }} {{ ts[2] }} {{ ts[3] }} text-xs font-bold"
+ <span class="absolute top-2 right-9 pd-badge {{ ts[0] }} h-5 w-5 justify-center font-bold"
  title="Tier {{ uni_tiers[g.normalized_name] }}">{{ uni_tiers[g.normalized_name] }}</span>
  {% endif %}
  <div class="font-medium truncate pr-4" title="{{ g.display_name }}">{{ g.display_name }}</div>
  <div class="text-xs text-muted mt-0.5">{{ g.country or 'Unknown country' }}</div>
- <div class="flex items-center justify-between mt-3 text-xs">
- <span><b>{{ g.total_professors }}</b> <span class="text-muted">professors</span></span>
+ <div class="flex items-center justify-between mt-3 text-xs tabular-nums">
+ <span><b>{{ g.total_professors }}</b> <span class="text-muted">professor{{ '' if g.total_professors == 1 else 's' }}</span></span>
  <span class="text-muted"><b class="text-ink">{{ g.contacted_count }}</b> contacted</span>
  </div>
- <div class="h-1.5 mt-2 rounded-full bg-surface2 overflow-hidden">
- <div class="h-full rounded-full bg-accent/70"
+ <div class="pd-progress-track mt-2">
+ <div class="pd-progress-bar"
  style="width: {{ (100 * g.contacted_count / g.total_professors)|round(1) if g.total_professors else 0 }}%"></div>
  </div>
  </a>

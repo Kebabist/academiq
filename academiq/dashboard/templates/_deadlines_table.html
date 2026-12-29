@@ -1,4 +1,4 @@
-{% from "_macros.html" import empty_state with context %}
+{% from "_macros.html" import empty_state, icon with context %}
 {% set sel_classes = 'h-8 px-2 rounded-lg bg-surface border border-line text-xs max-w-[13rem]
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40' %}
 <div class="flex flex-wrap items-center gap-2 mb-4">
@@ -29,12 +29,12 @@
  include past
  </label>
  <label class="inline-flex items-center gap-1.5 text-xs cursor-pointer select-none
- {{ 'pd-warn ' if qp.get('favorites') == '1' else 'text-muted' }}">
+ {{ 'pd-warn' if qp.get('favorites') == '1' else 'text-muted' }}">
  <input type="checkbox" name="favorites" value="1" {{ 'checked' if qp.get('favorites') == '1' }}
  class="rounded border-line pd-warn focus:ring-amber-400/50">
- &#9733; starred only
+ {{ icon('star', 'pd-icon-sm pd-warn') }} starred only
  </label>
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Apply</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Apply</button>
  {% if qp.get('favorites') == '1' %}<a href="/deadlines" class="text-xs text-muted hover:text-ink underline underline-offset-2">Clear</a>{% endif %}
 </div>
 
@@ -42,7 +42,7 @@
  <table class="w-full text-sm min-w-[52rem]">
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2 whitespace-nowrap"><span class="pd-warn normal-case">★</span></th>
+ <th class="px-4 py-2 whitespace-nowrap"><span class="sr-only">Favorite</span>{{ icon('star', 'pd-icon-sm pd-warn') }}</th>
  <th class="px-4 py-2 whitespace-nowrap">Date</th>
  <th class="px-4 py-2">University</th>
  <th class="px-4 py-2 hidden md:table-cell">Track</th>
@@ -57,7 +57,7 @@
  <tr class="border-b border-line hover:bg-surface2/50
  {{ 'opacity-60' if dd is not none and dd < 0 }}">
  <td class="px-4 py-2 whitespace-nowrap">
- {% if d.is_favorite %}<span class="pd-warn " title="Favorited university">★</span>{% endif %}
+ {% if d.is_favorite %}<span class="pd-warn inline-flex" title="Favorited university"><span class="sr-only">Favorited</span>{{ icon('star', 'pd-icon-sm') }}</span>{% endif %}
  </td>
  <td class="px-4 py-2 whitespace-nowrap">
  <span class="tabular-nums">{{ d.deadline_date }}</span>
@@ -76,7 +76,7 @@
  {% endif %}
  {% if d.cycle_label %}<span class="text-xs text-muted">{{ d.cycle_label }}</span>{% endif %}
  </td>
- <td class="px-4 py-2 capitalize hidden md:table-cell">{{ d.track or '-' }}</td>
+ <td class="px-4 py-2 hidden md:table-cell">{{ d.track|track_label }}</td>
  <td class="px-4 py-2 text-muted hidden lg:table-cell max-w-[12rem]"><span class="truncate block">{{ d.program_name or '-' }}</span></td>
  <td class="px-4 py-2 hidden sm:table-cell text-muted">{{ d.deadline_type or '-' }}</td>
  <td class="px-4 py-2">
@@ -86,7 +86,7 @@
  else 'bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300' if d.deadline_date_confidence == 'rolling'
  else 'bg-[rgb(var(--pd-warn)/0.12)] pd-warn ' if d.deadline_date_confidence == 'approximate'
  else 'bg-gray-100 dark:bg-gray-700/50 text-gray-600 dark:text-gray-300' }}">{{ d.deadline_date_confidence }}</span>
- {% else %}<span class="text-muted">&mdash;</span>{% endif %}
+ {% else %}<span class="text-muted">-</span>{% endif %}
  </td>
  </tr>
  {% endfor %}

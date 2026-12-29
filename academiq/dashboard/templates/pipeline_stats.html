@@ -1,7 +1,7 @@
 {% extends "_base.html" %}
 {% from "_macros.html" import page_header, card, stat_tile with context %}
 
-{% block title %}Pipeline Stats · Research workspace{% endblock %}
+{% block title %}Pipeline Stats · Academiq{% endblock %}
 
 {% block content %}
 {{ page_header("Pipeline Stats", "Scoring funnel & workload overview") }}
@@ -13,7 +13,7 @@
  "PhD " ~ stats.phd_hard_excluded ~ " \u00b7 MS " ~ stats.masters_hard_excluded ~ " (distinct professors)") }}
  {{ stat_tile("Deadlines ≤14d", stats.upcoming_deadlines_14d, "", "/deadlines") }}
  {{ stat_tile("Follow-ups", stats.followups_needed, ">21 days waiting", "/follow-ups") }}
- {{ stat_tile("Agent Tasks", stats.pending_task_count, "pending/in-progress tasks \u00b7 " ~ stats.pending_tasks ~ " professor(s)", "/activity") }}
+ {{ stat_tile("Tasks", stats.pending_task_count, "pending/in-progress tasks \u00b7 " ~ stats.pending_tasks ~ " professor(s)", "/activity") }}
 </div>
 
 <div class="grid lg:grid-cols-2 gap-4">
@@ -58,18 +58,17 @@
  {% call card(title) %}
  <div class="space-y-2.5">
  {% for rec, cnt in bd.items() %}
- {% set c = REC_COLORS.get(rec) %}
  <div>
  <div class="flex justify-between items-center text-xs mb-1 gap-2">
  <span class="truncate">{{ rec }}</span>
  <span class="tabular-nums text-muted shrink-0">{{ cnt }}</span>
  </div>
- <div class="h-2 rounded-full bg-surface2 overflow-hidden">
- <div class="h-full rounded-full
- {{ 'bg-[rgb(var(--pd-ok)/0.7)]' if rec == 'MUST APPLY'
- else 'bg-sky-500/70' if rec == 'GOOD FIT'
- else 'bg-[rgb(var(--pd-warn)/0.7)]' if rec == 'MEDIUM FIT'
- else 'bg-gray-400/70' }}"
+ <div class="pd-progress-track">
+ <div class="h-full
+ {{ 'bg-[rgb(var(--pd-ok))]' if rec == 'MUST APPLY'
+ else 'bg-accent' if rec == 'GOOD FIT'
+ else 'bg-[rgb(var(--pd-warn))]' if rec == 'MEDIUM FIT'
+ else 'bg-muted/60' }}"
  style="width: {{ (100 * cnt / bd_max)|round(1) }}%"></div>
  </div>
  </div>

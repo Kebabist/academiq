@@ -1,11 +1,8 @@
-{% from "_macros.html" import card, status_badge with context %}
+{% from "_macros.html" import card, icon with context %}
 <div id="status-card">
  {% call card("Outreach Status") %}
- <div class="flex items-center gap-2 mb-1">
- {{ status_badge(p.status) }}
- </div>
- <select name="status" aria-label="Change status"
- class="w-full mt-2 h-9 px-2 rounded-lg bg-surface border border-line text-sm
+ <select name="status" aria-label="Change outreach status"
+ class="w-full h-9 px-2 rounded-lg bg-surface border border-line text-sm
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40"
  hx-post="/professor/{{ p.id }}/status-detail" hx-target="#status-card" hx-swap="outerHTML">
  {% for s in STATUS_TAXONOMY %}
@@ -21,8 +18,8 @@
  <li class="flex items-start gap-2 text-xs {{ 'opacity-60' if not h.confirmed }}">
  <span class="text-muted whitespace-nowrap tabular-nums mt-0.5">{{ h.at|local_ts }}</span>
  <div class="min-w-0 flex-1">
- <span>{{ STATUS_LABELS.get(h.status, h.status) }}
- {%- if h.confirmed %}<span class="pd-ok ml-1" title="confirmed">&#10003;</span>{% endif -%}
+ <span class="inline-flex items-center gap-1">{{ STATUS_LABELS.get(h.status, h.status) }}
+ {%- if h.confirmed %}<span class="pd-ok inline-flex" title="confirmed">{{ icon('check', 'w-3.5 h-3.5') }}</span>{% endif -%}
  </span>
  {% if h.note %}<p class="text-muted truncate" title="{{ h.note }}">{{ h.note }}</p>{% endif %}
  </div>

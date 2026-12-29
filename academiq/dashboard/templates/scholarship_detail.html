@@ -1,8 +1,8 @@
 {% extends "_base.html" %}
-{% from "_macros.html" import page_header, empty_state, status_badge with context %}
+{% from "_macros.html" import page_header, empty_state, status_badge, icon with context %}
 {% from "_sch_macros.html" import vbadge, sbadge, fbadge, field, area, select, alert with context %}
 
-{% block title %}{{ s.id }} {{ s.name }} - Scholarships{% endblock %}
+{% block title %}{{ s.id }} {{ s.name }} · Scholarships · Academiq{% endblock %}
 
 {% block content %}
 {% set back = "/scholarships" %}
@@ -101,7 +101,7 @@
  {{ area("source_evidence", "Source evidence / quotes", s.source_evidence, rows=4) }}
  </div>
  <div class="flex flex-wrap items-center gap-2">
- <button type="submit" class="h-9 px-4 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90">Save changes</button>
+ <button type="submit" class="pd-btn pd-btn-primary">Save changes</button>
  <span class="text-xs text-muted">To mark Verified, record the official source URL or evidence first.</span>
  </div>
  </form>
@@ -131,7 +131,7 @@
  </div>
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-2">
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save component</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Save component</button>
  <button type="submit" formaction="/funding/{{ f.id }}/delete" formmethod="post"
  onclick="return confirm('Delete this funding component?')"
  class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
@@ -157,7 +157,7 @@
  </label>
  <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", "", rows=2) }}</div>
  </div>
- <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add component</button>
+ <button type="submit" class="mt-2 pd-btn pd-btn-primary pd-btn-sm">Add component</button>
  </form>
  </details>
  </div>
@@ -183,7 +183,7 @@
  <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", d.description, rows=2) }}</div>
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-2">
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save deadline</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Save deadline</button>
  <button type="submit" formaction="/deadlines/{{ d.id }}/delete" formmethod="post"
  onclick="return confirm('Delete this deadline?')"
  class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
@@ -207,7 +207,7 @@
  {{ field("source_url", "Source URL", s.scholarship_url, type="url") }}
  <div class="sm:col-span-2 lg:col-span-4">{{ area("description", "Description", "", rows=2) }}</div>
  </div>
- <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add deadline</button>
+ <button type="submit" class="mt-2 pd-btn pd-btn-primary pd-btn-sm">Add deadline</button>
  </form>
  </details>
  </div>
@@ -236,7 +236,7 @@
  class="h-9 min-w-[9rem] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2
  {{ 'border-[rgb(var(--pd-ok)/0.6)] bg-[rgb(var(--pd-ok)/0.12)] pd-ok '
  if d.completed else 'border-line text-muted hover:border-accent/60' }}">
- <span class="text-base leading-none">{{ '✓' if d.completed else '○' }}</span>
+ <span class="inline-flex" aria-hidden="true">{{ icon('check' if d.completed else 'circle', 'pd-icon-sm') }}</span>
  {{ 'Completed' if d.completed else 'Mark complete' }}
  </button>
  </form>
@@ -247,7 +247,7 @@
  <div class="sm:col-span-4">{{ field("notes", "Notes", d.notes, placeholder="e.g. awaiting registrar stamp") }}</div>
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-2">
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save document</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Save document</button>
  <button type="submit" formaction="/documents/{{ d.id }}/delete" formmethod="post"
  onclick="return confirm('Delete this document requirement?')"
  class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Delete</button>
@@ -268,7 +268,7 @@
  <div class="sm:col-span-3">{{ select("submission_status", "Submission status", "not_started", SCH_DOC_SUBMISSION_STATUSES, DOC_SUBMISSION_LABELS) }}</div>
  <div class="sm:col-span-4">{{ field("notes", "Notes", "") }}</div>
  </div>
- <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Add document</button>
+ <button type="submit" class="mt-2 pd-btn pd-btn-primary pd-btn-sm">Add document</button>
  </form>
  </details>
  </div>
@@ -301,7 +301,7 @@
  </div>
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-2">
- <button type="submit" class="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Save match</button>
+ <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Save match</button>
  <button type="submit" formaction="/scholarships/{{ s.id|urlencode }}/professors/{{ l.professor_id|urlencode }}/remove" formmethod="post"
  onclick="return confirm('Remove this professor link?')"
  class="h-8 px-3 rounded-lg border border-line text-xs text-muted hover:pd-danger hover:border-[rgb(var(--pd-danger)/0.35)]">Remove</button>
@@ -333,7 +333,7 @@
  {{ select("match_confidence", "Match confidence", "manual", ["manual", "scored_plan", "institution_match", "research_match"]) }}
  </div>
  </div>
- <button type="submit" class="mt-2 h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90">Link professor</button>
+ <button type="submit" class="mt-2 pd-btn pd-btn-primary pd-btn-sm">Link professor</button>
  </form>
  </details>
  </div>

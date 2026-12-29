@@ -1,16 +1,14 @@
 {% extends "_base.html" %}
-{% from "_macros.html" import page_header, card, rec_badge, score_chip, status_badge, empty_state with context %}
+{% from "_macros.html" import page_header, card, rec_badge, score_chip, status_badge, empty_state, icon with context %}
 
-{% block title %}{{ u.university }} · Research workspace{% endblock %}
+{% block title %}{{ u.university }} · Academiq{% endblock %}
 
 {% block content %}
 {% call page_header(u.university, u.location_country or "", back_href="/universities", back_label="All universities") %}
  <form method="post" action="/university/{{ u.normalized_name|urlencode }}/favorite">
  <button type="submit" aria-label="{{ 'Remove from favorites' if is_fav else 'Add to favorites' }}"
- class="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium
- {{ 'border-[rgb(var(--pd-warn)/0.6)] bg-[rgb(var(--pd-warn)/0.12)] pd-warn '
- if is_fav else 'border-line bg-surface text-muted hover:border-accent/60 hover:text-accent' }}">
- {{ '★ Favorited' if is_fav else '☆ Favorite' }}
+ class="pd-btn pd-btn-sm {{ 'border-[rgb(var(--pd-warn)/0.6)] bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if is_fav else '' }}">
+ {{ icon('star' if is_fav else 'star-outline', 'pd-icon-sm') }} {{ 'Favorited' if is_fav else 'Favorite' }}
  </button>
  </form>
  {% include "_university_tier_form.html" %}
@@ -20,7 +18,7 @@
  {% set _du = u.department_url|safe_href %}
  {% if _du %}
  <a href="{{ _du }}" target="_blank" rel="noopener"
- class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-line bg-surface text-xs hover:border-accent/60 hover:text-accent">&#127979; Department</a>
+ class="pd-btn pd-btn-sm">{{ icon('building', 'pd-icon-sm') }} Department</a>
  {% endif %}
  <span class="inline-flex items-center h-7 px-2.5 rounded-full bg-surface2 text-xs text-muted">
  {{ u.professors|length }} professors &middot; {{ u.deadlines|length }} deadlines &middot; {{ u.programs|length }} programs
@@ -28,8 +26,9 @@
 </div>
 
 {% if u.funding_note %}
-<div class="rounded-xl border border-[rgb(var(--pd-warn)/0.35)] bg-[rgb(var(--pd-warn)/0.12)] px-4 py-3 mb-4 text-sm pd-warn ">
- &#128176; <b>Funding note:</b> {{ u.funding_note }}
+<div class="pd-banner border-[rgb(var(--pd-warn)/0.35)] bg-[rgb(var(--pd-warn)/0.12)] justify-start gap-2 text-sm pd-warn">
+ {{ icon('wallet', 'pd-icon-sm') }}
+ <span><b>Funding note:</b> {{ u.funding_note }}</span>
 </div>
 {% endif %}
 
@@ -56,7 +55,7 @@
  <tr class="border-b border-line hover:bg-surface2/50">
  <td class="px-4 py-2">
  <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
- {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" class="text-xs text-muted hover:text-accent ml-1">&#9993;</a>{% endif %}{% endif %}
+ {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" aria-label="Email {{ p.professor }}" class="inline-flex align-middle text-muted hover:text-accent ml-1.5">{{ icon('mail', 'pd-icon-sm') }}</a>{% endif %}{% endif %}
  </td>
  <td class="px-4 py-2">{{ rec_badge(p.phd_recommendation) }}</td>
  <td class="px-4 py-2">{{ score_chip(p.final_score_phd) }}</td>
@@ -86,14 +85,14 @@
  <div class="border-b border-line last:border-b-0" x-data="{ open: false }">
  <button type="button" @click="open = !open"
  class="w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-surface2/50 transition-colors">
- <span class="font-medium capitalize shrink-0 w-24">{{ prog.track or '&mdash;'|safe }}</span>
- <span class="text-sm text-muted truncate flex-1">{{ prog.program_name or '&mdash;'|safe }}</span>
+ <span class="font-medium shrink-0 w-24">{{ prog.track|track_label }}</span>
+ <span class="text-sm text-muted truncate flex-1">{{ prog.program_name or '-' }}</span>
  <span class="pd-badge hidden sm:inline-flex whitespace-nowrap
  {{ FC_COLORS.get(prog.funding_confidence, 'pd-badge-neutral') }}">
  {{ prog.funding_confidence or '?' }}
  </span>
- <span class="text-muted text-xs transition-transform shrink-0"
- :class="open &amp;&amp; 'rotate-90'">&#9656;</span>
+ <span class="text-muted inline-flex transition-transform shrink-0"
+ :class="open &amp;&amp; 'rotate-90'">{{ icon('chevron', 'pd-icon-sm') }}</span>
  </button>
  <div x-show="open" x-cloak class="px-4 pb-3 pt-1 space-y-2.5 bg-surface2/30 text-sm">
  {% if prog.tuition_info %}
@@ -103,7 +102,7 @@
  <p><span class="text-xs uppercase tracking-wide text-muted block">Funding</span>{{ prog.funding_info }}</p>
  {% endif %}
  {% if prog.visa_notes %}
- <p><span class="text-xs uppercase tracking-wide text-muted block">&#128675; Visa corridor notes</span>{{ prog.visa_notes }}</p>
+ <p><span class="text-xs uppercase tracking-wide text-muted inline-flex items-center gap-1">{{ icon('globe', 'pd-icon-sm') }} Visa corridor notes</span><span class="block mt-0.5">{{ prog.visa_notes }}</span></p>
  {% endif %}
  {% if prog.admission_requirements %}
  <p><span class="text-xs uppercase tracking-wide text-muted block">Admission</span>{{ prog.admission_requirements }}</p>
@@ -126,7 +125,7 @@
  </p>
  {% endif %}
  {% if prog.uncited_claims and prog.uncited_claims.strip() %}
- <p class="text-xs pd-warn ">&#9888; Unverified claims: {{ prog.uncited_claims }}</p>
+ <p class="text-xs pd-warn inline-flex items-center gap-1">{{ icon('alert', 'pd-icon-sm') }} <span>Unverified claims: {{ prog.uncited_claims }}</span></p>
  {% endif %}
  <p class="text-xs">{% set _pdept = prog.department_url|safe_href %}{% if _pdept and not _pdept.startswith('https://www.google.com/search') %}
  <a href="{{ _pdept }}" target="_blank" rel="noopener" class="text-accent hover:underline">Official page</a>
@@ -149,7 +148,7 @@
  {% set dd = d.deadline_date|days_until %}
  <li class="flex items-center justify-between gap-2 text-sm">
  <div class="min-w-0">
- <span class="truncate block">{{ d.track|capitalize if d.track else 'Program' }} &middot; {{ d.deadline_type or 'deadline' }}</span>
+ <span class="truncate block">{{ d.track|track_label if d.track else 'Program' }} &middot; {{ d.deadline_type or 'deadline' }}</span>
  <span class="text-xs text-muted tabular-nums">{{ d.deadline_date }}{% if d.cycle_label %} &middot; {{ d.cycle_label }}{% endif %}</span>
  </div>
  {% if dd is not none and dd >= 0 %}
