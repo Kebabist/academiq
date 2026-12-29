@@ -60,8 +60,9 @@ WantedBy=timers.target
 Same pattern for Gmail scanning (`academiq worker gmail-scan`,
 `OnUnitActiveSec=30min`) — enable that timer only after `academiq setup-gmail`,
 and for due opportunity discovery (`academiq discovery run --due`,
-`OnUnitActiveSec=6h`). See [discovery.md](discovery.md) for source setup and
-safety checks.
+`OnUnitActiveSec=6h`; on the discovery feature branch). Failed-source backoff
+is evaluated only during subsequent scheduled or manual runs, not autonomously.
+See [discovery.md](discovery.md) for source setup and safety checks.
 
 ### cron alternative
 

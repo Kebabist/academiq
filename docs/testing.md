@@ -1,17 +1,35 @@
 # Testing
 
-Run the full suite from the repository root:
+Run the full offline suite, lint, compilation, and CSS checks from the repository root:
 
 ```bash
 pip install -e .
 python -m unittest discover -s tests -v
-ruff check .
+python -m unittest -v tests.test_browser_discovery
+ruff check --no-cache .
 python -m compileall -q academiq tests
+bash scripts/build_tailwind.sh
+git diff --exit-code -- academiq/dashboard/static/tailwind.css
 ```
 
-The live smoke tests in `tests/test_live_smoke.py` skip unless
-`ACADEMIQ_LIVE_SMOKE=1` is set. They also need network access to the public
-provider APIs.
+During the ordinary test run, 11 opt-in live tests in `tests/test_live_smoke.py`
+skip unless `ACADEMIQ_LIVE_SMOKE=1` is set. On Windows, 2 additional tests in
+`tests/test_phase3_2_gate_a.py` skip when OS/user policy disallows creating
+symlinks. Skipped tests are not passes.
+
+To run the opt-in live smoke tests separately (requires network access):
+
+```bash
+ACADEMIQ_LIVE_SMOKE=1 python -m unittest tests.test_live_smoke -v
+```
+
+In `test_reliable_sources_complete`, query-capable API sources (`ror`,
+`openalex_*`, `orcid`, `crossref`) require at least 1 candidate. For `euraxess`,
+which ignores `GET keywords=` upstream (verified `2026-12-29`), the test checks
+transport/parse health (`status == "completed"`, `reconciled == True`,
+`error_count == 0`, `items_seen >= 1`, and `rejected == items_seen` when zero
+candidates match `"machine learning"`). A passing run with zero EURAXESS matches
+confirms healthy parsing and filtering, not live candidate yield.
 
 Deterministic offline tests for automatic scholarship and internship discovery
 (RSS/Atom feeds, XXE rejection, `allowed_hosts`, `robots.txt`, evidence-based
@@ -63,5 +81,20 @@ tests. It installs Chrome with the pinned action
 test step, then passes its `chrome-path` output to the test process through
 `ACADEMIQ_BROWSER_PATH`. The step needs no extra Python package.
 
-The other jobs run `ruff check .` and check that the committed Tailwind CSS
-matches a rebuild from `scripts/build_tailwind.sh`.
+The other jobs run `ruff check .` (pinned `ruff==0.17.8`) and check that the
+committed Tailwind CSS matches a rebuild from `scripts/build_tailwind.sh`.
+
+Local verification on an unpublished feature branch is separate from remote
+GitHub Actions CI. Do not treat local test results as remote CI results until
+GitHub Actions runs against the pushed commit.
+
+On the unpublished `feature/automatic-scholarship-internship-discovery` branch,
+the historical `v0.2.0` (`07de811`) release baseline had 297 tests (284 passed,
+13 skipped). Feature-branch verification at `1261e93` reported 313 tests
+(300 passed, 13 skipped: 11 opt-in live tests + 2 Windows symlink skips) on
+both Python 3.11.15 and Python 3.12.10 with real Chrome (`11/11` browser tests),
+`ruff 0.17.8`, `compileall`, and Tailwind reproducibility passing. The separate
+`ACADEMIQ_LIVE_SMOKE=1` run (`11/11`, with EURAXESS returning 0 matches for
+`"machine learning"` on unfiltered pages) ran immediately prior to the final
+HTML `step="0.1"` attribute edit (unrelated to `test_live_smoke.py`). Remote CI
+and production DB migrations have not been run for this branch.
