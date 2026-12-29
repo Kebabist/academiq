@@ -661,6 +661,113 @@ class AutoDiscoveryOpportunitiesTests(unittest.TestCase):
         finally:
             os.chdir(prev_cwd)
 
+    def test_cmd_serve_explicit_db_overrides_default(self):
+        from argparse import Namespace
+        alt_db = self.root / "alt.sqlite"
+        conn = sqlite3.connect(str(alt_db))
+        schema.create_all(conn)
+        conn.close()
+        args = Namespace(db=str(alt_db), host="127.0.0.1", port=8012, no_open=True)
+        with mock.patch("uvicorn.run") as m_run:
+            cli.cmd_serve(args)
+        self.assertEqual(os.environ.get("ACADEMIQ_DB_PATH"), str(alt_db.resolve()))
+        m_run.assert_called_once()
+
+    def test_security_update_source_query_override_and_url_sanitization(self):
+        conn = store.connect(self.db)
+        ok, _ = store.add_custom_source(
+            conn, source_id="sec-src", organization="Sec Source",
+            urls="https://uni.example.org/sch", connector="official_page",
+            entity_types=["scholarship"], allowed_hosts="uni.example.org", enabled=1,
+        )
+        self.assertTrue(ok)
+        # Reject non-finite schedule_days, empty URLs, and URL outside existing allowed_hosts.
+        for bad_days in (float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                store.update_source(conn, "sec-src", schedule_days=bad_days)
+        with self.assertRaises(ValueError):
+            store.update_source(conn, "sec-src", urls="")
+        with self.assertRaises(dhttp.HttpError):
+            store.update_source(conn, "sec-src", urls="https://evil.example.net/sch")
+        # add_custom_source rejects non-finite schedule_days too.
+        ok_inf, msg_inf = store.add_custom_source(
+            conn, source_id="sec-inf", organization="Inf",
+            urls="https://uni.example.org/x", connector="rss_feed",
+            entity_types=["scholarship"], schedule_days=float("inf"),
+        )
+        self.assertFalse(ok_inf)
+        self.assertIn("finite", msg_inf.lower())
+        # Dashboard /update surfaces ValueError/HttpError safely via redirect banner.
+        client = TestClient(dash_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
+        r_inf = client.post("/discovery/sources/sec-src/update", data={"enabled": "1", "schedule_days": "inf"}, follow_redirects=True)
+        self.assertEqual(r_inf.status_code, 200)
+        self.assertIn("Invalid source settings", r_inf.text)
+        # Inline confirm uses data-confirm (no raw JS interpolation of source id).
+        r_src = client.get("/discovery/sources")
+        self.assertIn("data-confirm=", r_src.text)
+        self.assertNotIn("confirm('Delete custom source", r_src.text)
+        # Query URL override cannot escape allowed_hosts or hit loopback SSRF.
+        for bad_q in ("https://evil.example.net/steal", "http://127.0.0.1:8000/internal"):
+            with self.assertRaises(ConnectorError):
+                OfficialPageConnector("sec-src", {
+                    "urls": ["https://uni.example.org/sch"],
+                    "allowed_hosts": ["uni.example.org"],
+                }).fetch(ConnectorContext(query=bad_q, http_get=lambda url, **kw: _resp(url, "", status=404)))
+            with self.assertRaises(ConnectorError):
+                RssFeedConnector("sec-src", {
+                    "urls": ["https://uni.example.org/feed.xml"],
+                    "allowed_hosts": ["uni.example.org"],
+                }).fetch(ConnectorContext(query=bad_q, http_get=lambda url, **kw: _resp(url, "", status=404)))
+        # stage_candidate strips unsafe non-http(s) URLs.
+        run_id = store.try_start_run(conn, "sec-src", "official_page", "", "manual")
+        cid, _ = store.stage_candidate(conn, {
+            "entity_type": "scholarship", "external_id": "xss-u1", "name": "Bad URL Scholarship",
+            "url": "javascript:alert(1)", "summary": "Test",
+            "payload": {"application_url": "javascript:alert(2)"},
+        }, "sec-src", run_id, "2026-12-29")
+        row = store.get_candidate(conn, cid)
+        self.assertEqual(row["url"], "")
+        self.assertIsNone(row["application_url"])
+        # EURAXESS zero-match on unfiltered healthy HTML stays reconciled with items_seen > 0.
+        eur_html = '<html><body><article><a href="/jobs/999">Botany Technician in Spain</a><p>Plant lab.</p></article></body></html>'
+        eur_conn = EuraxessJobsConnector("euraxess", {"default_query": "machine learning"})
+        eur_out = eur_conn.fetch(ConnectorContext(
+            query="machine learning", limit=3, access_date="2026-12-29",
+            http_get=lambda url, **kw: _resp(url, eur_html),
+        ))
+        self.assertEqual(eur_out, [])
+        self.assertEqual(eur_conn.items_seen, 1)
+        self.assertEqual(len(eur_conn.rejected), 1)
+        self.assertEqual(eur_conn.rejected[0]["reason"], "outside query/topic filter")
+        conn.close()
+
+    def test_migration_v4_backfill_drops_unsafe_application_url(self):
+        bad_db = self.root / "v4_bad_url.sqlite"
+        conn = sqlite3.connect(str(bad_db))
+        schema.create_all(conn)
+        conn.execute("INSERT INTO schema_migrations(name, applied_at, version) VALUES ('academic-intelligence-discovery', '2026-12-01', 4)")
+        conn.execute("DROP TABLE discovery_candidates")
+        conn.execute("""CREATE TABLE discovery_candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, run_id INTEGER, entity_type TEXT NOT NULL,
+            external_id TEXT, name TEXT, organization TEXT, university TEXT, country TEXT, url TEXT, summary TEXT,
+            payload_json TEXT, claims_json TEXT, evidence_json TEXT, confidence REAL, relevance_json TEXT,
+            dedup_key TEXT, degree_track TEXT NOT NULL DEFAULT 'unknown', matched_entity_type TEXT,
+            matched_entity_id TEXT, match_confidence TEXT DEFAULT 'new', match_reason TEXT,
+            review_status TEXT DEFAULT 'pending', duplicate_of INTEGER, discovered_at TEXT, updated_at TEXT,
+            reviewed_at TEXT, reviewer TEXT, notes TEXT, promoted_entity_id TEXT,
+            UNIQUE(source_id, entity_type, external_id))""")
+        conn.execute(
+            """INSERT INTO discovery_candidates
+               (source_id, entity_type, external_id, name, summary, payload_json, relevance_json, review_status)
+               VALUES ('s', 'scholarship', 'e1', 'Unsafe App URL', 'Rolling',
+                       '{"application_url":"javascript:alert(1)"}', '{}', 'pending')"""
+        )
+        conn.commit()
+        migrations.run_migrations(conn)
+        app_val = conn.execute("SELECT application_url FROM discovery_candidates WHERE external_id='e1'").fetchone()[0]
+        self.assertIsNone(app_val)
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

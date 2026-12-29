@@ -37,7 +37,7 @@
   <label class="text-muted sm:col-span-2 lg:col-span-3">URL(s) (one per line or comma-separated)<textarea name="urls" required rows="2" placeholder="https://www.example.edu/scholarships" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-surface2/50 border border-line text-sm"></textarea></label>
   <label class="text-muted">Allowed hosts (optional)<input name="allowed_hosts" placeholder="example.edu, apply.example.edu" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
   <label class="text-muted">Country hint (optional)<input name="country_hint" placeholder="e.g. Germany" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
-  <label class="text-muted">Schedule (days)<input name="schedule_days" value="7" type="number" step="0.5" min="0.1" max="365" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+  <label class="text-muted">Schedule (days)<input name="schedule_days" value="7" type="number" step="0.1" min="0.1" max="365" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
   <label class="text-muted sm:col-span-2">Keywords (optional, comma-separated)<input name="keywords" placeholder="machine learning, master, phd" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
   <fieldset class="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-4 pt-1">
    <legend class="text-muted mb-1">Categories</legend>
@@ -110,7 +110,7 @@
  <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Collect now</button>
  </form>
  {% if s.is_custom %}
- <form method="post" action="/discovery/sources/{{ s.id }}/delete" onsubmit="return confirm('Delete custom source {{ s.id }}?');">
+ <form method="post" action="/discovery/sources/{{ s.id }}/delete" data-confirm="Delete custom source {{ s.id }}?" onsubmit="return confirm(this.dataset.confirm);">
  <button type="submit" class="pd-btn pd-btn-danger pd-btn-sm">Delete</button>
  </form>
  {% endif %}

@@ -169,6 +169,8 @@ def _backfill_discovery_opportunity_metadata(conn: sqlite3.Connection) -> None:
             updates.append("opportunity_status=?")
             params.append(new_status)
         app_u = str(payload.get("application_url") or "").strip()[:1000]
+        if app_u and not N.safe_href(app_u, allow_relative=False):
+            app_u = ""
         if app_u and not cur_app:
             updates.append("application_url=?")
             params.append(app_u)

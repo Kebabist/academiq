@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -208,9 +209,12 @@ def add_custom_source(
     except dhttp.HttpError as exc:
         return False, f"Invalid URL or allowed_hosts: {exc.body}"
     try:
-        days = max(0.1, min(365.0, float(schedule_days)))
+        days = float(schedule_days)
+        if not math.isfinite(days):
+            raise ValueError("not finite")
+        days = max(0.1, min(365.0, days))
     except (TypeError, ValueError):
-        return False, "Schedule days must be a valid number."
+        return False, "Schedule days must be a valid finite number."
     kw_list = (
         [x.strip() for x in keywords.split(",") if x.strip()]
         if isinstance(keywords, str)
@@ -280,7 +284,10 @@ def update_source(
     if enabled is not None:
         sets.append("enabled=?"); params.append(1 if enabled else 0)
     if schedule_days is not None:
-        sets.append("schedule_days=?"); params.append(max(0.1, float(schedule_days)))
+        days_val = float(schedule_days)
+        if not math.isfinite(days_val):
+            raise ValueError("schedule_days must be a finite number.")
+        sets.append("schedule_days=?"); params.append(max(0.1, min(365.0, days_val)))
     try:
         cfg = json.loads(src.get("config_json") or "{}")
         if not isinstance(cfg, dict):
@@ -291,18 +298,26 @@ def update_source(
     if default_query is not None:
         cfg["default_query"] = default_query.strip()
         cfg_dirty = True
+    eff_allow: tuple[str, ...] | None = None
+    if allowed_hosts is not None:
+        eff_allow = dhttp.normalize_host_allowlist(allowed_hosts)
+        cfg["allowed_hosts"] = list(eff_allow)
+        sets.append("allowed_hosts=?"); params.append(",".join(eff_allow))
+        cfg_dirty = True
+    else:
+        existing_allow = src.get("allowed_hosts") or cfg.get("allowed_hosts") or ""
+        if existing_allow:
+            eff_allow = dhttp.normalize_host_allowlist(existing_allow)
     if urls is not None and src.get("connector") in ("official_page", "rss_feed"):
         raw_u = urls.replace("\n", ",").split(",") if isinstance(urls, str) else list(urls)
         clean_u = [str(u).strip() for u in raw_u if str(u).strip()]
-        if clean_u:
-            for u in clean_u:
-                dhttp.validate_fetch_url(u, resolve_dns=True)
-            cfg["urls"] = clean_u[:10]
-            cfg_dirty = True
-    if allowed_hosts is not None:
-        allow_tuple = dhttp.normalize_host_allowlist(allowed_hosts)
-        cfg["allowed_hosts"] = list(allow_tuple)
-        sets.append("allowed_hosts=?"); params.append(",".join(allow_tuple))
+        if not clean_u:
+            raise ValueError("At least one http/https URL is required.")
+        if len(clean_u) > 10:
+            raise ValueError("At most 10 URLs are allowed per source.")
+        for u in clean_u:
+            dhttp.validate_fetch_url(u, allowed_hosts=eff_allow, resolve_dns=True)
+        cfg["urls"] = clean_u
         cfg_dirty = True
     if keywords is not None:
         kw_list = (
@@ -1126,7 +1141,8 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
 
     dup = dup or resolve_duplicate(conn, {**cand, "country": country}, source_id)
     ts = now_iso()
-    cand_url = (cand.get("url") or "")[:1000]
+    raw_cand_url = str(cand.get("url") or "").strip()[:1000]
+    cand_url = N.safe_href(raw_cand_url, allow_relative=False) if raw_cand_url else ""
     existing = conn.execute(
         "SELECT * FROM discovery_candidates WHERE source_id=? AND entity_type=? AND external_id=?",
         (source_id, et, ext)).fetchone()

@@ -1699,6 +1699,8 @@ async def discovery_source_update(request: Request, source_id: str):
             keywords=keywords,
             country_hint=country_hint,
         )
+    except ValueError as exc:
+        return _error_redirect("/discovery/sources", f"Invalid source settings: {exc}")
     except dstore.dhttp.HttpError as exc:
         return _error_redirect("/discovery/sources", f"Invalid source URL or allowed_hosts: {exc.body}")
     finally:

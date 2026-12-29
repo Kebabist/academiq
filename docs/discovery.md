@@ -21,7 +21,11 @@ Note: publication registries, institution APIs, and researcher profiles are not 
 
 ### Curated official scholarship & internship sources (opt-in, `enabled = 0`)
 
-All 13 curated sources default to disabled so fresh workspaces, offline runs, and CI never crawl third-party HTML pages unrequested. Live HTTP + `robots.txt` probe date: `2026-12-29`.
+All 21 sources in `academiq/discovery/registry.py` consist of **8 original sources** (7 enabled, 1 disabled: `semantic_scholar`) plus **13 newly added curated scholarship/internship sources** (all `enabled = 0`, opt-in), giving **7 enabled / 14 disabled by default**. Live HTTP + `robots.txt` probe date: `2026-12-29`.
+
+Note: `erasmus_mundus_catalogue` emits `programme` entries when link titles describe Joint Master programmes without stating "scholarship"; Academiq does not infer a scholarship solely from a programme page title.
+
+`euraxess` live findings (`2026-12-29`): bare `AcademiqDiscovery/0.2` receives HTTP 403, while the connector's `Mozilla/5.0 (compatible; AcademiqDiscovery/0.2)` UA receives HTTP 200; `GET /jobs/search?keywords=...` is ignored upstream (identical 187,621-byte response and job IDs as unfiltered search), so topic filtering runs client-side; `page=3` returned a duplicate of `page=0`, triggering the repeated-page early-stop guard intentionally to avoid looping.
 
 | Source ID | Entities | Mode | Status on 2026-12-29 |
 |---|---|---|---|
@@ -119,6 +123,8 @@ academiq discovery scheduler --interval 360
 ```
 
 Failed sources retry on a bounded backoff (6 hours, or `schedule_days` if shorter). Concurrent overlapping runs for the same source are skipped via `BEGIN IMMEDIATE` run locking with a 30-minute stale-run guard.
+
+`academiq serve` always sets `ACADEMIQ_DB_PATH` to the resolved database path (including default `./data/academiq.sqlite`, fixed in `f094f74`).
 
 `academiq discovery scheduler` prints instructions only unless `--apply` is passed explicitly on Windows.
 
