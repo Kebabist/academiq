@@ -18,7 +18,7 @@ Academiq keeps your graduate application pipeline in one SQLite file on your com
 
 Your database stays local. Network requests run only when you invoke them (or enable an OS scheduler): CSRankings import, DBLP publication lookups, Gmail OAuth (optional), and the discovery connectors you enable (`api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, `euraxess.ec.europa.eu`, plus any curated or custom official URLs/feeds you enable or register).
 
-Note: This branch (`feature/automatic-scholarship-internship-discovery`) is unpublished and not yet merged into public `main` (`07de811`, released as `v0.2.0` with 8 original source definitions and without `rss_feed` or custom-source registration).
+Note: The public `v0.2.0` release (`07de811`) shipped with 8 original source definitions and without `rss_feed` or custom-source registration. The expanded 21-source discovery implementation described below postdates `v0.2.0` and is separate from that published release baseline.
 
 Academiq is the product name: the Python package is `academiq`, the CLI command is `academiq`, and the default SQLite database is `academiq.sqlite`.
 
@@ -64,10 +64,10 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 ## Features
 
 - **Faculty import and scoring:** pull CS faculty from CSRankings with country and region filters, generate DBLP publication digests with `academiq digest`, and store validated scoring judgments that require sourced evidence quotes via `academiq apply`.
-- **Academic Intelligence / Discovery Center (feature branch):** separates three source groups in a 21-source registry (7 enabled, 14 disabled by default):
+- **Academic Intelligence / Discovery Center (post-`v0.2.0` discovery implementation):** separates three source groups in a 21-source registry (7 enabled, 14 disabled by default):
   - **Academic metadata APIs (original):** OpenAlex, ROR, ORCID, Crossref, and optional Semantic Scholar (`enabled=0`). These emit institutions, professors, and research outputs, not scholarships or internships.
   - **European research jobs portal (original):** EURAXESS (`enabled=1`), returning research positions and conservatively classified internships; upstream ignores `GET keywords=`, so topic filtering runs locally.
-  - **Curated opt-in scholarship/internship pages and custom sources (new on this branch):** 13 curated official pages (all `enabled=0` by default; 4 externally blocked, timed out, or static-HTML empty as of `2026-12-29`), plus user-added custom `official_page` and SSRF/XXE-safe `rss_feed` sources registered via the UI or CLI with `allowed_hosts` and `robots.txt` checks.
+  - **Curated opt-in scholarship/internship pages and custom sources (added after `v0.2.0`):** 13 curated official pages (all `enabled=0` by default; 4 externally blocked, timed out, or static-HTML empty as of `2026-12-29`), plus user-added custom `official_page` and SSRF/XXE-safe `rss_feed` sources registered via the UI or CLI with `allowed_hosts` and `robots.txt` checks.
   - All discovered records stay staged and unverified until a human approves or merges them. See [docs/discovery.md](docs/discovery.md) for exact source coverage, limitations, and status definitions.
 - **Scholarships and funding tracker:** track tuition-only vs. stipend funding components, separate required documents from completion status, manage timezone-aware deadlines, link supervisors, and import or export CSV, JSON, XLSX, and Markdown snapshots.
 - **Internships and applications:** manage research internships, application stages, university tier boards, world map country views, hidden-country filters, and overdue follow-ups.
@@ -170,7 +170,7 @@ python -m compileall -q academiq tests
 bash scripts/build_tailwind.sh
 ```
 
-CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff (`ruff==0.17.8`), and Tailwind CSS reproducibility verification. On this local unpublished feature branch, remote CI has not run yet. See [docs/testing.md](docs/testing.md) for exact commands, skips, and live-smoke behavior.
+CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff (`ruff==0.17.8`), and Tailwind CSS reproducibility verification. Remote CI has not been executed for the post-`v0.2.0` discovery revision described here. See [docs/testing.md](docs/testing.md) for exact commands, skips, live-smoke behavior, and verification chronology.
 
 ## Release notes
 
@@ -197,7 +197,7 @@ First clean public release of Academiq, built on the `sahroush/profdash` v0.2.0 
 - Ruff linting and Tailwind CSS reproducibility passed locally and in GitHub Actions CI.
 - Gitleaks v8.30.1 reported 0 leaks across both repository history and tracked files.
 
-Note: Feature-branch verification results for the unpublished automatic scholarship/internship discovery branch are tracked separately in [docs/testing.md](docs/testing.md) and are not part of the `v0.2.0` release baseline above.
+Note: Verification results for the post-`v0.2.0` automatic scholarship/internship discovery implementation are tracked separately in [docs/testing.md](docs/testing.md) and are not part of the `v0.2.0` (`07de811`) release baseline above.
 
 ## Documentation
 

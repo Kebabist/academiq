@@ -84,17 +84,31 @@ test step, then passes its `chrome-path` output to the test process through
 The other jobs run `ruff check .` (pinned `ruff==0.17.8`) and check that the
 committed Tailwind CSS matches a rebuild from `scripts/build_tailwind.sh`.
 
-Local verification on an unpublished feature branch is separate from remote
-GitHub Actions CI. Do not treat local test results as remote CI results until
-GitHub Actions runs against the pushed commit.
+Local verification is separate from remote GitHub Actions CI. Do not treat
+local test results as remote CI results unless GitHub Actions has executed
+against that exact revision.
 
-On the unpublished `feature/automatic-scholarship-internship-discovery` branch,
-the historical `v0.2.0` (`07de811`) release baseline had 297 tests (284 passed,
-13 skipped). Feature-branch verification at `1261e93` reported 313 tests
-(300 passed, 13 skipped: 11 opt-in live tests + 2 Windows symlink skips) on
-both Python 3.11.15 and Python 3.12.10 with real Chrome (`11/11` browser tests),
-`ruff 0.17.8`, `compileall`, and Tailwind reproducibility passing. The separate
-`ACADEMIQ_LIVE_SMOKE=1` run (`11/11`, with EURAXESS returning 0 matches for
-`"machine learning"` on unfiltered pages) ran immediately prior to the final
-HTML `step="0.1"` attribute edit (unrelated to `test_live_smoke.py`). Remote CI
-and production DB migrations have not been run for this branch.
+The historical `v0.2.0` (`07de811`) release baseline had 297 tests (284 passed,
+13 skipped: 11 opt-in live tests and 2 Windows symlink OS-policy skips).
+
+For the post-`v0.2.0` automatic discovery implementation, verification on
+Windows was recorded against the working tree immediately before the final
+documentation edit (based on `1261e93`, not attributed to any subsequent commit
+that did not yet exist when the runs executed):
+
+- **Python 3.11.15 and Python 3.12.10 offline suites:** each run reported
+  313 tests, 300 passed, and 13 skipped (all 11 real Chrome browser tests in
+  `tests/test_browser_discovery.py` passed in both runs), with `ruff 0.17.8`
+  (`ruff check --no-cache .`), `compileall`, and Tailwind CSS rebuild/diff
+  passing on that same working tree.
+- **Skips (not passes):** 11 opt-in `ACADEMIQ_LIVE_SMOKE=1` tests in
+  `tests/test_live_smoke.py` and 2 Windows OS-policy symlink tests in
+  `tests/test_phase3_2_gate_a.py`.
+- **Live smoke (separate, earlier run):** `ACADEMIQ_LIVE_SMOKE=1` reported
+  `11/11` OK (with `euraxess` transport/parse healthy and 0 candidates matching
+  `"machine learning"` on unfiltered upstream pages). That run executed
+  immediately prior to the HTML `step="0.1"` attribute edit included in
+  `1261e93` (unrelated to `test_live_smoke.py`) and was not rerun during the
+  documentation edits.
+- **Not executed:** remote GitHub Actions CI and production DB migrations have
+  not been run for the post-`v0.2.0` discovery revision.

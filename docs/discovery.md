@@ -1,6 +1,6 @@
 # Discovery Center and Automatic Opportunity Collection
 
-> **Branch status:** This document describes the `feature/automatic-scholarship-internship-discovery` branch (21 registry sources, `rss_feed` connector, custom-source CRUD, `opportunity_status`, neutral `citizenship`, schema v5). It has **not** been merged into public `main` (`07de811`, `v0.2.0`, which ships with 8 original source definitions and no `rss_feed` or custom-source registration UI/CLI).
+> **Scope note:** This document describes the post-`v0.2.0` automatic discovery implementation (21 registry sources, `rss_feed` connector, custom-source CRUD, `opportunity_status`, neutral `citizenship`, schema v5). The published `v0.2.0` release at `07de811` shipped with 8 original source definitions and without `rss_feed` or custom-source registration UI/CLI; the newer implementation documented here is separate from that release baseline.
 
 Academiq's Academic Intelligence / Discovery Center collects candidate professors, institutions, programmes, scholarships, funding announcements, research positions, and internships into a provenance-aware staging queue. Operational tables (`scholarships`, `internships`, `positions`, `university_programs`, `professors`) are modified only after explicit human review and approval.
 
