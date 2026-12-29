@@ -14,9 +14,11 @@ Local-first workspace for graduate and PhD outreach, academic discovery, scholar
 
 ![Academiq Overview dashboard showing synthetic demo data in UTC](docs/screenshots/home.png)
 
-Academiq keeps your entire graduate application pipeline in one SQLite file on your computer. It imports faculty lists from CSRankings, collects candidate professors, programmes, scholarships, and internships from public academic APIs into a review queue, stores evidence-backed fit scores, drafts outreach emails in Gmail without sending them automatically, and tracks deadlines and replies in a server-rendered dashboard.
+Academiq keeps your graduate application pipeline in one SQLite file on your computer. It imports faculty lists from CSRankings, tracks scholarships, funding, internships, and deadlines in operational tables, stores evidence-backed fit scores, drafts outreach emails in Gmail without sending them automatically, and stages discovery candidates in a review queue before promotion.
 
-Your database stays local. Network requests run only when you invoke them: CSRankings import, DBLP publication lookups, Gmail OAuth (optional), and the discovery connectors you enable (`api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, `euraxess.ec.europa.eu`, plus any official university URLs you configure).
+Your database stays local. Network requests run only when you invoke them (or enable an OS scheduler): CSRankings import, DBLP publication lookups, Gmail OAuth (optional), and the discovery connectors you enable (`api.ror.org`, `api.openalex.org`, `pub.orcid.org`, `api.crossref.org`, `api.semanticscholar.org`, `euraxess.ec.europa.eu`, plus any curated or custom official URLs/feeds you enable or register).
+
+Note: The public `v0.2.0` release (`07de811`) shipped with 8 original source definitions and without `rss_feed` or custom-source registration. The expanded 21-source discovery implementation described below postdates `v0.2.0` and is separate from that published release baseline.
 
 Academiq is the product name: the Python package is `academiq`, the CLI command is `academiq`, and the default SQLite database is `academiq.sqlite`.
 
@@ -62,7 +64,11 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 ## Features
 
 - **Faculty import and scoring:** pull CS faculty from CSRankings with country and region filters, generate DBLP publication digests with `academiq digest`, and store validated scoring judgments that require sourced evidence quotes via `academiq apply`.
-- **Academic Intelligence / Discovery Center:** collect candidate professors, institutions, scholarships, and internships from OpenAlex, ROR, ORCID, Crossref, Semantic Scholar, EURAXESS, and configured official pages. Candidates enter a staging queue with identity matching, provenance, degree-track classification (`masters`, `phd`, `both`), and bulk review actions before entering main tables.
+- **Academic Intelligence / Discovery Center (post-`v0.2.0` discovery implementation):** separates three source groups in a 21-source registry (7 enabled, 14 disabled by default):
+  - **Academic metadata APIs (original):** OpenAlex, ROR, ORCID, Crossref, and optional Semantic Scholar (`enabled=0`). These emit institutions, professors, and research outputs, not scholarships or internships.
+  - **European research jobs portal (original):** EURAXESS (`enabled=1`), returning research positions and conservatively classified internships; upstream ignores `GET keywords=`, so topic filtering runs locally.
+  - **Curated opt-in scholarship/internship pages and custom sources (added after `v0.2.0`):** 13 curated official pages (all `enabled=0` by default; 4 externally blocked, timed out, or static-HTML empty as of `2026-12-29`), plus user-added custom `official_page` and SSRF/XXE-safe `rss_feed` sources registered via the UI or CLI with `allowed_hosts` and `robots.txt` checks.
+  - All discovered records stay staged and unverified until a human approves or merges them. See [docs/discovery.md](docs/discovery.md) for exact source coverage, limitations, and status definitions.
 - **Scholarships and funding tracker:** track tuition-only vs. stipend funding components, separate required documents from completion status, manage timezone-aware deadlines, link supervisors, and import or export CSV, JSON, XLSX, and Markdown snapshots.
 - **Internships and applications:** manage research internships, application stages, university tier boards, world map country views, hidden-country filters, and overdue follow-ups.
 - **Human-in-the-loop outreach:** queue paper fetches and email drafts per professor. Drafts save to Gmail Drafts and nothing sends automatically. Optional Gmail scanning classifies incoming replies and queues suggestions for manual confirmation.
@@ -84,9 +90,10 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 | `academiq worker gmail-scan [--dry-run]` | Classify Gmail replies into the confirmation queue |
 | `academiq setup-gmail [--client-secret FILE]` | Run one-time Gmail OAuth setup |
 | `academiq discovery run [--source ID] [--track masters\|phd\|both] [--due] [--limit N]` | Collect discovery candidates into the staging queue |
-| `academiq discovery status` / `sources` | Show collector health, schedules, and run history |
+| `academiq discovery status` / `sources [--json]` | Show collector health, next due time, categories, and run history |
+| `academiq discovery add-source` / `remove-source` | Register or remove custom `official_page` or `rss_feed` sources |
 | `academiq discovery review [--status ...] [--track ...] [--candidate ID] [--action ...]` | Inspect or resolve queued candidates |
-| `academiq discovery schedule` / `scheduler` | Run due collectors or print/install OS scheduler commands |
+| `academiq discovery schedule [--run-once]` / `scheduler` | Run due collectors once/in a loop, or print setup (Windows `--apply` installs Task Scheduler) |
 | `academiq scholarships import` / `export` | Import research files idempotently or export CSV/JSON/XLSX/Markdown |
 | `academiq audit` | Run a read-only database quality report |
 | `academiq migrate [--no-backup]` | Apply pending additive database migrations |
@@ -133,6 +140,7 @@ topics = []
 tracks = ["masters", "phd"]
 target_countries = []
 contact_email = ""          # optional polite-pool address for OpenAlex/Crossref
+citizenship = ""            # optional; leave empty for nationality-neutral eligibility checks
 ```
 
 Environment variables:
@@ -162,7 +170,7 @@ python -m compileall -q academiq tests
 bash scripts/build_tailwind.sh
 ```
 
-CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff linting, and Tailwind CSS reproducibility verification. See [docs/testing.md](docs/testing.md) for browser test setup.
+CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff (`ruff==0.17.8`), and Tailwind CSS reproducibility verification. Remote CI has not been executed for the post-`v0.2.0` discovery revision described here. See [docs/testing.md](docs/testing.md) for exact commands, skips, live-smoke behavior, and verification chronology.
 
 ## Release notes
 
@@ -184,13 +192,16 @@ First clean public release of Academiq, built on the `sahroush/profdash` v0.2.0 
 - Same-origin POST guard and localhost-only request guard in the dashboard, plus bounded HTTP decompression, SSRF protections, and strict URL sanitization across connectors and templates.
 - Removed unreferenced legacy standalone Gmail scripts from the public release snapshot, redacted local filesystem paths in audit artifacts, and regenerated all six documentation screenshots from synthetic demo data in `UTC (+00:00)`.
 
-**Verified at release**
+**Verified at release (`v0.2.0` public baseline, `07de811`, historical)**
 - Python 3.11 and Python 3.12 test suites: 297 tests discovered, 284 passed, 13 skipped (11 opt-in live tests and 2 Windows symlink OS-policy tests), 0 failures, 0 errors.
 - Ruff linting and Tailwind CSS reproducibility passed locally and in GitHub Actions CI.
 - Gitleaks v8.30.1 reported 0 leaks across both repository history and tracked files.
 
+Note: Verification results for the post-`v0.2.0` automatic scholarship/internship discovery implementation are tracked separately in [docs/testing.md](docs/testing.md) and are not part of the `v0.2.0` (`07de811`) release baseline above.
+
 ## Documentation
 
+- [docs/discovery.md](docs/discovery.md): automatic scholarship & internship discovery, custom feeds, scheduling, and safeguards
 - [docs/setup.md](docs/setup.md): installation and first workspace setup
 - [docs/scoring.md](docs/scoring.md): DBLP digest generation and AI-assisted scoring prompts
 - [docs/gmail.md](docs/gmail.md): optional Gmail OAuth and reply scanning setup

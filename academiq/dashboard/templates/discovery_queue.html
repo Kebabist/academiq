@@ -22,9 +22,17 @@
  <select name="match_confidence" aria-label="Duplicate state"><option value="">Any duplicate state</option>{% for v in options.match_confidence %}<option value="{{ v }}" {{ 'selected' if filters.get('match_confidence') == v }}>{{ v }}</option>{% endfor %}</select>
  <select name="country" aria-label="Country"><option value="">All countries</option>{% for v in options.country %}<option value="{{ v }}" {{ 'selected' if filters.get('country') == v }}>{{ v }}</option>{% endfor %}</select>
  <select name="degree_track" aria-label="Degree track"><option value="">All degree tracks</option>{% for v in options.degree_track %}<option value="{{ v }}" {{ 'selected' if filters.get('degree_track') == v }}>{{ track_labels.get(v, v) }}</option>{% endfor %}</select>
+ <select name="opportunity_status" aria-label="Opportunity status"><option value="">All cycle states</option>{% for v in options.opportunity_status %}<option value="{{ v }}" {{ 'selected' if filters.get('opportunity_status') == v }}>{{ opportunity_labels.get(v, v) }}</option>{% endfor %}</select>
+ <select name="sort" aria-label="Sort order">
+  <option value="">Sort: Review priority</option>
+  <option value="deadline_asc" {{ 'selected' if filters.get('sort') == 'deadline_asc' }}>Sort: Earliest deadline</option>
+  <option value="deadline_desc" {{ 'selected' if filters.get('sort') == 'deadline_desc' }}>Sort: Latest deadline</option>
+  <option value="recent" {{ 'selected' if filters.get('sort') == 'recent' }}>Sort: Most recent</option>
+ </select>
  <div class="flex flex-wrap items-center gap-4 text-xs text-muted px-1">
  <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="duplicate_only" value="1" {{ 'checked' if filters.get('duplicate_only') == '1' }}> Duplicate candidates</label>
  <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="research_only" value="1" {{ 'checked' if filters.get('research_only') == '1' }}> Relevant to fields</label>
+ <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="has_deadline" value="1" {{ 'checked' if filters.get('has_deadline') == '1' }}> Has deadline</label>
  </div>
  <div class="flex items-center gap-2">
  <button type="submit" class="pd-btn pd-btn-primary">Apply filters</button>
@@ -49,22 +57,25 @@
  <thead>
  <tr>
  <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Select all on page" onclick="document.querySelectorAll('input[name=candidate_ids]').forEach(c=>c.checked=this.checked)"></th>
- <th class="px-3 py-2">ID</th><th class="px-3 py-2">Candidate</th><th class="px-3 py-2">Type</th><th class="px-3 py-2">Track</th><th class="px-3 py-2">Source</th><th class="px-3 py-2">Country</th><th class="px-3 py-2">Match or duplicate</th><th class="px-3 py-2">Relevance</th><th class="px-3 py-2">Review</th><th class="px-3 py-2">Discovered</th>
+ <th class="px-3 py-2">ID</th><th class="px-3 py-2">Candidate</th><th class="px-3 py-2">Type</th><th class="px-3 py-2">Track</th><th class="px-3 py-2">Deadline / State</th><th class="px-3 py-2">Source</th><th class="px-3 py-2">Country</th><th class="px-3 py-2">Match or duplicate</th><th class="px-3 py-2">Relevance</th><th class="px-3 py-2">Review</th><th class="px-3 py-2">Discovered</th>
  </tr></thead>
  <tbody>
  {% for c in rows %}
  {% set rel = c.relevance or {} %}
  {% set tags = (rel.research_tags or {}) %}
+ {% set opp = c.opportunity_status or rel.opportunity_status or 'undated' %}
+ {% set app_u = (c.application_url or (c.payload or {}).get('application_url') or '')|safe_href %}
  <tr class="border-b border-line last:border-0 align-top">
  <td class="px-3 py-2.5"><input type="checkbox" name="candidate_ids" value="{{ c.id }}" aria-label="Select {{ c.name }}"></td>
  <td class="px-3 py-2.5 font-mono text-xs"><a class="text-accent hover:underline" href="/discovery/candidate/{{ c.id }}">#{{ c.id }}</a></td>
- <td class="px-3 py-2.5 max-w-[22rem]"><a href="/discovery/candidate/{{ c.id }}" class="font-medium hover:text-accent break-words">{{ c.name }}</a>{% if c.university or c.organization %}<div class="text-xs text-muted break-words">{{ c.university or c.organization }}</div>{% endif %}</td>
+ <td class="px-3 py-2.5 max-w-[22rem]"><a href="/discovery/candidate/{{ c.id }}" class="font-medium hover:text-accent break-words">{{ c.name }}</a>{% if c.university or c.organization %}<div class="text-xs text-muted break-words">{{ c.university or c.organization }}</div>{% endif %}{% if app_u and app_u != c.url %}<div class="text-xs mt-0.5"><a class="text-accent hover:underline" href="{{ app_u }}" target="_blank" rel="noopener noreferrer">Application link</a></div>{% endif %}</td>
  <td class="px-3 py-2.5 text-xs">{{ entity_labels.get(c.entity_type, c.entity_type) }}</td>
  <td class="px-3 py-2.5 text-xs whitespace-nowrap">{% if c.degree_track and c.degree_track != 'unknown' %}<span class="pd-badge bg-surface2">{{ track_labels.get(c.degree_track, c.degree_track) }}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
+ <td class="px-3 py-2.5 text-xs whitespace-nowrap"><span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok' if opp == 'open' else ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger' if opp == 'expired' else ('bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if opp == 'upcoming' else 'bg-surface2 text-muted')) }}">{{ opportunity_labels.get(opp, opp) }}</span>{% if c.deadline_date or rel.deadline_date %}<div class="text-muted tabular-nums mt-0.5">{{ c.deadline_date or rel.deadline_date }}</div>{% endif %}</td>
  <td class="px-3 py-2.5 text-xs">{{ c.source_id }}</td>
  <td class="px-3 py-2.5 text-xs text-muted">{{ c.country or '-' }}</td>
  <td class="px-3 py-2.5 text-xs">{% if c.match_confidence == 'new' %}<span class="text-muted">new</span>{% else %}<span class="pd-badge {{ 'pd-ok' if c.match_confidence == 'confident' else 'pd-warn' }}">{{ c.match_confidence }}</span>{% if c.matched_entity_id %}<div class="text-muted break-words mt-1">{{ c.matched_entity_type }}: {{ c.matched_entity_id }}</div>{% elif c.duplicate_of %}<div class="text-muted mt-1">candidate #{{ c.duplicate_of }}</div>{% endif %}{% endif %}</td>
- <td class="px-3 py-2.5 text-xs">{% if rel.priority_score is not none %}<span class="font-semibold tabular-nums">{{ rel.priority_score }}</span>{% else %}<span class="text-muted">unknown</span>{% endif %}{% if tags.primary %}<div class="text-muted">{{ tags.primary|join(', ') }}</div>{% endif %}{% if rel.mandatory_restriction %}<div class="pd-danger mt-0.5">restriction flagged</div>{% endif %}</td>
+ <td class="px-3 py-2.5 text-xs">{% if rel.priority_score is not none %}<span class="font-semibold tabular-nums">{{ rel.priority_score }}</span>{% else %}<span class="text-muted">unknown</span>{% endif %}{% if tags.primary %}<div class="text-muted">{{ tags.primary|join(', ') }}</div>{% endif %}{% if rel.why_matched %}<div class="text-muted mt-0.5">{{ rel.why_matched[0] }}</div>{% endif %}{% if rel.mandatory_restriction %}<div class="pd-danger mt-0.5">restriction flagged</div>{% endif %}</td>
  <td class="px-3 py-2.5 text-xs"><span class="pd-badge bg-surface2">{{ status_labels.get(c.review_status, c.review_status) }}</span></td>
  <td class="px-3 py-2.5 text-xs text-muted whitespace-nowrap">{{ c.discovered_at }}</td>
  </tr>
@@ -76,6 +87,7 @@
  {% for c in rows %}
  {% set rel = c.relevance or {} %}
  {% set tags = (rel.research_tags or {}) %}
+ {% set opp = c.opportunity_status or rel.opportunity_status or 'undated' %}
  <article class="border border-line rounded-xl bg-surface p-3 space-y-2">
  <div class="flex items-start gap-2">
  <input type="checkbox" name="candidate_ids" value="{{ c.id }}" aria-label="Select {{ c.name }}" class="mt-1">
@@ -88,6 +100,7 @@
  <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
  <div><dt class="text-muted">Type</dt><dd>{{ entity_labels.get(c.entity_type, c.entity_type) }}</dd></div>
  <div><dt class="text-muted">Track</dt><dd>{{ track_labels.get(c.degree_track, c.degree_track or 'unknown') }}</dd></div>
+ <div><dt class="text-muted">Cycle state</dt><dd>{{ opportunity_labels.get(opp, opp) }}{% if c.deadline_date or rel.deadline_date %} ({{ c.deadline_date or rel.deadline_date }}){% endif %}</dd></div>
  <div><dt class="text-muted">Source</dt><dd class="break-words">{{ c.source_id }}</dd></div>
  <div><dt class="text-muted">Country</dt><dd>{{ c.country or '-' }}</dd></div>
  <div><dt class="text-muted">Discovered</dt><dd class="whitespace-nowrap">{{ c.discovered_at }}</dd></div>

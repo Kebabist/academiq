@@ -3,17 +3,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from . import http as dhttp
 from . import normalize as N
 from .countries import canonical_country
 from .registry import DEFAULT_SOURCES
 
 VALID_DEGREE_TRACKS = ("masters", "phd", "both", "postdoc", "undergrad", "unknown")
+VALID_OPPORTUNITY_STATUSES = ("open", "upcoming", "expired", "undated")
+OPPORTUNITY_STATUS_LABELS = {
+    "open": "Open",
+    "upcoming": "Upcoming",
+    "expired": "Expired",
+    "undated": "Undated (verify)",
+}
 DEGREE_TRACK_LABELS = {
     "masters": "MSc / Master's",
     "phd": "PhD / Doctoral",
@@ -52,43 +62,91 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def _format_allowed_hosts(raw: Any) -> str:
+    if not raw:
+        return ""
+    hosts = dhttp.normalize_host_allowlist(raw)
+    return ",".join(hosts)
+
+
 def seed_sources(conn: sqlite3.Connection) -> int:
     inserted = 0
     ts = now_iso()
     for s in DEFAULT_SOURCES:
-        cur = conn.execute("SELECT 1 FROM discovery_sources WHERE id=?", (s["id"],))
-        if cur.fetchone():
+        allow_str = _format_allowed_hosts(s.get("allowed_hosts") or (s.get("config") or {}).get("allowed_hosts"))
+        cur = conn.execute("SELECT allowed_hosts, is_custom FROM discovery_sources WHERE id=?", (s["id"],))
+        row = cur.fetchone()
+        if row is not None:
+            if not (row["allowed_hosts"] or "") and not row["is_custom"] and allow_str:
+                conn.execute("UPDATE discovery_sources SET allowed_hosts=? WHERE id=?", (allow_str, s["id"]))
             continue
+        cfg = dict(s.get("config", {}))
+        if allow_str and "allowed_hosts" not in cfg:
+            cfg["allowed_hosts"] = allow_str.split(",")
         conn.execute(
             """INSERT INTO discovery_sources
                (id, organization, website, source_type, supported_entities, coverage, official, connector,
                 access_requirements, rate_limit, schedule_days, enabled, reliability, api_key_env,
-                config_json, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                config_json, allowed_hosts, is_custom, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)""",
             (s["id"], s["organization"], s["website"], s["source_type"], _dumps(s["supported_entities"]),
              s["coverage"], s["official"], s["connector"], s["access_requirements"], s["rate_limit"],
-             s["schedule_days"], s["enabled"], s["reliability"], s["api_key_env"], _dumps(s.get("config", {})), ts, ts),
+             s["schedule_days"], s["enabled"], s["reliability"], s["api_key_env"], _dumps(cfg), allow_str, ts, ts),
         )
         inserted += 1
     conn.commit()
     return inserted
 
 
+def compute_next_due_at(src: dict[str, Any], *, now: datetime | None = None) -> tuple[str | None, bool]:
+    """Return (next_due_iso_or_none, is_due) for a discovery source."""
+    if not src.get("enabled"):
+        return None, False
+    ref = now or datetime.now(timezone.utc)
+    schedule_seconds = max(0.1, float(src.get("schedule_days") or 7)) * 86400
+    last_success = _parse_stamp(src.get("last_success_at"))
+    last_failure = _parse_stamp(src.get("last_failure_at"))
+    if last_success is None and last_failure is None:
+        return None, True
+    if last_failure is not None and (last_success is None or last_failure > last_success):
+        due_dt = last_failure + timedelta(seconds=min(schedule_seconds, FAILURE_RETRY_SECONDS))
+    elif last_success is not None:
+        due_dt = last_success + timedelta(seconds=schedule_seconds)
+    else:
+        return None, True
+    is_due = ref >= due_dt
+    iso = due_dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return iso, is_due
+
+
 def list_sources(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute("SELECT * FROM discovery_sources ORDER BY organization, id").fetchall()
+    now_dt = datetime.now(timezone.utc)
     out = []
     for r in rows:
         d = dict(r)
         try:
             cfg = json.loads(d.get("config_json") or "{}")
+            if not isinstance(cfg, dict):
+                cfg = {}
         except Exception:
             cfg = {}
+        d["config"] = cfg
         d["default_query"] = cfg.get("default_query", "")
+        d["urls"] = list(cfg.get("urls") or [])
+        d["keywords"] = list(cfg.get("keywords") or []) if isinstance(cfg.get("keywords"), list) else (
+            [x.strip() for x in str(cfg.get("keywords") or "").split(",") if x.strip()]
+        )
+        d["country_hint"] = str(cfg.get("country_hint") or "")
         try:
             ents = json.loads(d.get("supported_entities") or "[]")
             d["supported_entities_list"] = [str(e) for e in ents] if isinstance(ents, list) else []
         except Exception:
             d["supported_entities_list"] = []
+        next_due, is_due = compute_next_due_at(d, now=now_dt)
+        d["next_due_at"] = next_due
+        d["is_due"] = is_due
+        d["due_label"] = "disabled" if not d.get("enabled") else ("Due now" if is_due else (next_due or "Due now"))
         out.append(d)
     return out
 
@@ -98,8 +156,127 @@ def get_source(conn: sqlite3.Connection, source_id: str) -> dict[str, Any] | Non
     return dict(r) if r else None
 
 
-def update_source(conn: sqlite3.Connection, source_id: str, *, enabled: int | None = None,
-                  schedule_days: float | None = None, default_query: str | None = None) -> bool:
+def add_custom_source(
+    conn: sqlite3.Connection,
+    *,
+    source_id: str,
+    organization: str,
+    urls: list[str] | str,
+    connector: str,
+    entity_types: list[str] | str,
+    allowed_hosts: list[str] | str = "",
+    schedule_days: float = 7.0,
+    country_hint: str = "",
+    keywords: list[str] | str = "",
+    official: int = 0,
+    enabled: int = 1,
+    coverage: str = "",
+    resolve_dns: bool = True,
+) -> tuple[bool, str]:
+    """Validate and register a custom official_page or rss_feed source."""
+    sid = str(source_id or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,48}", sid):
+        return False, "Source ID must be 2-49 lowercase letters, digits, '-' or '_'."
+    if connector not in ("official_page", "rss_feed"):
+        return False, "Custom source connector must be 'official_page' or 'rss_feed'."
+    org = str(organization or "").strip()[:200]
+    if not org:
+        return False, "Organization or source name is required."
+    if get_source(conn, sid):
+        return False, f"Source ID '{sid}' already exists."
+    raw_urls = urls.replace("\n", ",").split(",") if isinstance(urls, str) else list(urls or [])
+    clean_urls = [str(u).strip() for u in raw_urls if str(u).strip()]
+    if not clean_urls:
+        return False, "At least one http/https URL is required."
+    if len(clean_urls) > 10:
+        return False, "At most 10 URLs are allowed per custom source."
+    if isinstance(entity_types, str):
+        ents = [x.strip() for x in entity_types.split(",") if x.strip()]
+    else:
+        ents = [str(x).strip() for x in (entity_types or []) if str(x).strip()]
+    valid_custom_ents = {"scholarship", "funding", "internship", "programme", "research_position"}
+    ents = [e for e in ents if e in valid_custom_ents]
+    if not ents:
+        return False, "Select at least one valid opportunity category."
+    try:
+        allow_tuple = (
+            dhttp.normalize_host_allowlist(allowed_hosts)
+            if allowed_hosts
+            else dhttp.normalize_host_allowlist([urlsplit(u).hostname for u in clean_urls if urlsplit(u).hostname])
+        )
+        for u in clean_urls:
+            dhttp.validate_fetch_url(u, allowed_hosts=allow_tuple, resolve_dns=resolve_dns)
+    except dhttp.HttpError as exc:
+        return False, f"Invalid URL or allowed_hosts: {exc.body}"
+    try:
+        days = float(schedule_days)
+        if not math.isfinite(days):
+            raise ValueError("not finite")
+        days = max(0.1, min(365.0, days))
+    except (TypeError, ValueError):
+        return False, "Schedule days must be a valid finite number."
+    kw_list = (
+        [x.strip() for x in keywords.split(",") if x.strip()]
+        if isinstance(keywords, str)
+        else [str(x).strip() for x in (keywords or []) if str(x).strip()]
+    )
+    country = canonical_country(country_hint) if country_hint else ""
+    cfg: dict[str, Any] = {
+        "urls": clean_urls,
+        "entity_types": ents,
+        "allowed_hosts": list(allow_tuple),
+        "respect_robots": True,
+        "organization": org,
+        "official": bool(official),
+    }
+    if kw_list:
+        cfg["keywords"] = kw_list
+    if country:
+        cfg["country_hint"] = country
+    ts = now_iso()
+    allow_str = ",".join(allow_tuple)
+    stype = "custom_rss_feed" if connector == "rss_feed" else "custom_official_page"
+    cov = (coverage or f"Custom {connector} source ({len(clean_urls)} URL(s))")[:300]
+    conn.execute(
+        """INSERT INTO discovery_sources
+           (id, organization, website, source_type, supported_entities, coverage, official, connector,
+            access_requirements, rate_limit, schedule_days, enabled, reliability, api_key_env,
+            config_json, allowed_hosts, is_custom, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)""",
+        (
+            sid, org, clean_urls[0][:500], stype, _dumps(ents), cov, 1 if official else 0, connector,
+            "User-configured public URL/feed; respects robots.txt and allowed_hosts",
+            "Low volume; conditional GET + bounded retries",
+            days, 1 if enabled else 0, "custom", "", _dumps(cfg), allow_str, ts, ts,
+        ),
+    )
+    conn.commit()
+    return True, f"Added custom source '{sid}'."
+
+
+def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool, str]:
+    src = get_source(conn, source_id)
+    if not src:
+        return False, "Source not found."
+    if not src.get("is_custom"):
+        return False, "Built-in registry sources cannot be deleted; disable the source instead."
+    conn.execute("DELETE FROM discovery_sources WHERE id=? AND is_custom=1", (source_id,))
+    conn.commit()
+    return True, f"Deleted custom source '{source_id}'."
+
+
+def update_source(
+    conn: sqlite3.Connection,
+    source_id: str,
+    *,
+    enabled: int | None = None,
+    schedule_days: float | None = None,
+    default_query: str | None = None,
+    allowed_hosts: str | list[str] | None = None,
+    urls: str | list[str] | None = None,
+    keywords: str | list[str] | None = None,
+    country_hint: str | None = None,
+) -> bool:
     src = get_source(conn, source_id)
     if not src:
         return False
@@ -107,13 +284,53 @@ def update_source(conn: sqlite3.Connection, source_id: str, *, enabled: int | No
     if enabled is not None:
         sets.append("enabled=?"); params.append(1 if enabled else 0)
     if schedule_days is not None:
-        sets.append("schedule_days=?"); params.append(max(0.1, float(schedule_days)))
-    if default_query is not None:
-        try:
-            cfg = json.loads(src.get("config_json") or "{}")
-        except Exception:
+        days_val = float(schedule_days)
+        if not math.isfinite(days_val):
+            raise ValueError("schedule_days must be a finite number.")
+        sets.append("schedule_days=?"); params.append(max(0.1, min(365.0, days_val)))
+    try:
+        cfg = json.loads(src.get("config_json") or "{}")
+        if not isinstance(cfg, dict):
             cfg = {}
+    except Exception:
+        cfg = {}
+    cfg_dirty = False
+    if default_query is not None:
         cfg["default_query"] = default_query.strip()
+        cfg_dirty = True
+    eff_allow: tuple[str, ...] | None = None
+    if allowed_hosts is not None:
+        eff_allow = dhttp.normalize_host_allowlist(allowed_hosts)
+        cfg["allowed_hosts"] = list(eff_allow)
+        sets.append("allowed_hosts=?"); params.append(",".join(eff_allow))
+        cfg_dirty = True
+    else:
+        existing_allow = src.get("allowed_hosts") or cfg.get("allowed_hosts") or ""
+        if existing_allow:
+            eff_allow = dhttp.normalize_host_allowlist(existing_allow)
+    if urls is not None and src.get("connector") in ("official_page", "rss_feed"):
+        raw_u = urls.replace("\n", ",").split(",") if isinstance(urls, str) else list(urls)
+        clean_u = [str(u).strip() for u in raw_u if str(u).strip()]
+        if not clean_u:
+            raise ValueError("At least one http/https URL is required.")
+        if len(clean_u) > 10:
+            raise ValueError("At most 10 URLs are allowed per source.")
+        for u in clean_u:
+            dhttp.validate_fetch_url(u, allowed_hosts=eff_allow, resolve_dns=True)
+        cfg["urls"] = clean_u
+        cfg_dirty = True
+    if keywords is not None:
+        kw_list = (
+            [x.strip() for x in keywords.split(",") if x.strip()]
+            if isinstance(keywords, str)
+            else [str(x).strip() for x in keywords if str(x).strip()]
+        )
+        cfg["keywords"] = kw_list
+        cfg_dirty = True
+    if country_hint is not None:
+        cfg["country_hint"] = canonical_country(country_hint) if country_hint.strip() else ""
+        cfg_dirty = True
+    if cfg_dirty:
         sets.append("config_json=?"); params.append(_dumps(cfg))
     if not sets:
         return True
@@ -385,8 +602,30 @@ def _normalize_doi(value: Any) -> str:
     return s
 
 
+_TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref"}
+
+
 def _norm_url(value: Any) -> str:
-    return str(value or "").strip().rstrip("/").lower()
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        sp = urlsplit(raw)
+        if sp.scheme.lower() in ("http", "https") and sp.hostname:
+            scheme = sp.scheme.lower()
+            host = sp.hostname.lower().rstrip(".")
+            port = sp.port
+            netloc = host if (port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443)) else f"{host}:{port}"
+            path = sp.path.rstrip("/") or "/"
+            pairs = [
+                (k, v) for k, v in parse_qsl(sp.query, keep_blank_values=False)
+                if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+            ]
+            query = urlencode(sorted(pairs))
+            return urlunsplit((scheme, netloc, path, query, "")).rstrip("/")
+    except ValueError:
+        pass
+    return raw.rstrip("/").lower()
 
 
 def _norm_openalex_id(value: Any) -> str:
@@ -480,6 +719,10 @@ def build_dedup_index(conn: sqlite3.Connection) -> dict[str, Any]:
             d = _normalize_doi(p.get("doi"))
             if d:
                 cands_by_doi.setdefault(d, []).append(entry)
+        elif et in ("scholarship", "funding", "internship", "research_position"):
+            un = _norm_url(r["url"])
+            if un:
+                cands_by_url.setdefault((et, un), []).append(entry)
     return {
         "prof_by_orcid": prof_by_orcid,
         "prof_by_homepage": prof_by_homepage,
@@ -558,6 +801,11 @@ def _find_cross_source_candidate(conn: sqlite3.Connection, cand: dict[str, Any],
                 if e_i == et and not (s_i == source_id and e_i == et and x_i == ext):
                     return rec
             return None
+        if et in ("scholarship", "funding", "internship", "research_position") and url_norm:
+            for s_i, e_i, x_i, rec in dedup_index["cands_by_url"].get((et, url_norm), []):
+                if e_i == et and not (s_i == source_id and e_i == et and x_i == ext):
+                    return rec
+            return None
         return None
 
     existing_cand = conn.execute(
@@ -613,6 +861,10 @@ def _find_cross_source_candidate(conn: sqlite3.Connection, cand: dict[str, Any],
     if et == "research_output" and doi:
         for r, p in parsed_rows:
             if _normalize_doi(p.get("doi")) == doi:
+                return r
+    if et in ("scholarship", "funding", "internship", "research_position") and url_norm:
+        for r, _p in parsed_rows:
+            if _norm_url(r["url"]) == url_norm:
                 return r
     return None
 
@@ -726,37 +978,40 @@ def resolve_duplicate(conn: sqlite3.Connection, cand: dict[str, Any], source_id:
                     break
     elif et in ("scholarship", "funding"):
         if url:
-            r = conn.execute(
-                """SELECT id, name FROM scholarships WHERE LOWER(COALESCE(official_url,''))=LOWER(?)
-                   OR LOWER(COALESCE(scholarship_url,''))=LOWER(?) OR LOWER(COALESCE(programme_url,''))=LOWER(?) LIMIT 1""",
-                (url, url, url)).fetchone()
-            if r:
-                set_match("confident", "scholarship", r["id"], f"exact URL match with existing scholarship {r['id']}")
+            un = _norm_url(url)
+            for r in conn.execute("SELECT id, name, official_url, scholarship_url, programme_url FROM scholarships"):
+                if any(_norm_url(r[col]) == un for col in ("official_url", "scholarship_url", "programme_url") if r[col]):
+                    set_match("confident", "scholarship", r["id"], f"exact canonical URL match with existing scholarship {r['id']}")
+                    break
         if result["match_confidence"] == "new" and nn:
             r = conn.execute("SELECT id, name FROM scholarships WHERE LOWER(name)=LOWER(?) LIMIT 1", (name,)).fetchone()
             if r:
-                set_match("possible", "scholarship", r["id"], f"same scholarship name as existing {r['id']} — review before merging")
+                set_match("possible", "scholarship", r["id"], f"same scholarship name as existing {r['id']} -- review before merging")
     elif et == "research_position":
         if url:
-            r = conn.execute("SELECT id, title FROM positions WHERE LOWER(COALESCE(source_url,''))=LOWER(?) LIMIT 1", (url,)).fetchone()
-            if r:
-                set_match("confident", "research_position", r["id"], f"exact URL match with existing position {r['id']}")
+            un = _norm_url(url)
+            for r in conn.execute("SELECT id, title, source_url FROM positions WHERE source_url IS NOT NULL AND source_url != ''"):
+                if _norm_url(r["source_url"]) == un:
+                    set_match("confident", "research_position", r["id"], f"exact canonical URL match with existing position {r['id']}")
+                    break
         if result["match_confidence"] == "new" and nn:
             inst = N.norm_name(cand.get("university") or cand.get("organization") or "")
             for r in conn.execute("SELECT id, title, institution FROM positions WHERE title IS NOT NULL AND title != ''"):
                 if N.norm_name(r["title"]) == nn and (not inst or N.norm_name(r["institution"] or "") == inst):
-                    set_match("possible", "research_position", r["id"], "same position title and institution — review before merging")
+                    set_match("possible", "research_position", r["id"], "same position title and institution -- review before merging")
                     break
     elif et == "internship":
         if url:
-            r = conn.execute("SELECT id, position FROM internships WHERE LOWER(COALESCE(official_url,''))=LOWER(?) LIMIT 1", (url,)).fetchone()
-            if r:
-                set_match("confident", "internship", r["id"], f"exact URL match with existing internship {r['id']}")
+            un = _norm_url(url)
+            for r in conn.execute("SELECT id, position, official_url FROM internships WHERE official_url IS NOT NULL AND official_url != ''"):
+                if _norm_url(r["official_url"]) == un:
+                    set_match("confident", "internship", r["id"], f"exact canonical URL match with existing internship {r['id']}")
+                    break
         if result["match_confidence"] == "new" and nn:
             org = N.norm_name(cand.get("organization") or "")
             for r in conn.execute("SELECT id, position, organization FROM internships WHERE LOWER(position)=LOWER(?)", (name,)):
                 if org and N.norm_name(r["organization"] or "") == org:
-                    set_match("possible", "internship", r["id"], "same position and organization — review before merging")
+                    set_match("possible", "internship", r["id"], "same position and organization -- review before merging")
                     break
     if result["match_confidence"] == "new" and existing_cand:
         result.update(match_confidence="possible", match_reason="possible cross-source duplicate of another staged candidate",
@@ -805,6 +1060,57 @@ def _insert_claims(conn: sqlite3.Connection, cid: int, claims: list[dict[str, An
         )
 
 
+def _merge_provenance(existing_payload: dict[str, Any], new_payload: dict[str, Any],
+                      source_id: str, url: str, confidence: float, ts: str) -> dict[str, Any]:
+    merged = dict(new_payload)
+    prov: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in (existing_payload.get("provenance_sources") or []) + (new_payload.get("provenance_sources") or []):
+        if isinstance(entry, dict):
+            k = (str(entry.get("source_id") or ""), str(entry.get("url") or ""))
+            if k not in seen:
+                seen.add(k)
+                prov.append(entry)
+    cur_key = (source_id, url)
+    cur_entry = {
+        "source_id": source_id,
+        "url": url,
+        "official": bool(new_payload.get("official_source", False)),
+        "confidence": confidence,
+        "observed_at": ts[:10],
+    }
+    if cur_key not in seen:
+        prov.append(cur_entry)
+    else:
+        for i, item in enumerate(prov):
+            if (str(item.get("source_id") or ""), str(item.get("url") or "")) == cur_key:
+                prov[i] = {**item, "official": bool(cur_entry["official"] or item.get("official")),
+                           "confidence": max(float(item.get("confidence") or 0), confidence)}
+                break
+    # Sort strongest/official sources first so display never loses authoritative provenance.
+    prov.sort(key=lambda x: (1 if x.get("official") else 0, float(x.get("confidence") or 0)), reverse=True)
+    merged["provenance_sources"] = prov
+    if existing_payload.get("deadline_history") and not merged.get("deadline_history"):
+        merged["deadline_history"] = list(existing_payload["deadline_history"])
+    return merged
+
+
+def _record_cross_source_provenance(conn: sqlite3.Connection, other_id: int, source_id: str,
+                                    url: str, official: bool, confidence: float, ts: str) -> None:
+    row = conn.execute("SELECT payload_json FROM discovery_candidates WHERE id=?", (other_id,)).fetchone()
+    if not row:
+        return
+    p = _safe_load_dict(row["payload_json"])
+    prov = list(p.get("provenance_sources") or [])
+    key = (source_id, url)
+    if any((str(x.get("source_id") or ""), str(x.get("url") or "")) == key for x in prov if isinstance(x, dict)):
+        return
+    prov.append({"source_id": source_id, "url": url, "official": official, "confidence": confidence, "observed_at": ts[:10]})
+    prov.sort(key=lambda x: (1 if x.get("official") else 0, float(x.get("confidence") or 0)), reverse=True)
+    p["provenance_sources"] = prov
+    conn.execute("UPDATE discovery_candidates SET payload_json=? WHERE id=?", (_dumps(p), other_id))
+
+
 def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: str, run_id: int,
                     access_date: str, relevance: dict | None = None, dup: dict | None = None) -> tuple[int, str]:
     """Insert/update one candidate and its claims atomically; refresh claims on update."""
@@ -820,18 +1126,52 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
     track_bearing = et in ("programme", "scholarship", "funding", "internship", "research_position")
     raw_track = str(cand.get("degree_track") or (rel.get("degree_track") if track_bearing else "unknown") or "unknown").strip().lower()
     degree_track = raw_track if raw_track in VALID_DEGREE_TRACKS else "unknown"
+    opp_status = str(rel.get("opportunity_status") or "undated").strip().lower()
+    if opp_status not in VALID_OPPORTUNITY_STATUSES:
+        opp_status = "undated"
+    deadline_date = str(rel.get("deadline_date") or "").strip() or None
+    raw_payload = dict(cand.get("payload") or {})
+    src_row = get_source(conn, source_id)
+    if "official_source" not in raw_payload and src_row is not None:
+        raw_payload["official_source"] = bool(src_row.get("official"))
+    app_url = str(raw_payload.get("application_url") or cand.get("application_url") or "").strip()[:1000] or None
+    if app_url and not N.safe_href(app_url, allow_relative=False):
+        app_url = None
+        raw_payload.pop("application_url", None)
+
     dup = dup or resolve_duplicate(conn, {**cand, "country": country}, source_id)
     ts = now_iso()
-    payload_json = _dumps(cand.get("payload") or {})
-    evidence_json = _dumps(cand.get("evidence") or [])
-    claims = N.build_claim_records({**cand, "country": country, "relevance": rel}, source_id,
-                                   (cand.get("url") or (cand.get("evidence") or [{}])[0].get("url") or ""), access_date)
-    claims_json = _dumps(claims)
-    rel_json = _dumps(rel)
-    dedup_key = hashlib.sha1(f"{et}|{N.norm_name(cand.get('name'))}|{N.norm_name(cand.get('university') or cand.get('organization') or '')}".encode()).hexdigest()
+    raw_cand_url = str(cand.get("url") or "").strip()[:1000]
+    cand_url = N.safe_href(raw_cand_url, allow_relative=False) if raw_cand_url else ""
     existing = conn.execute(
         "SELECT * FROM discovery_candidates WHERE source_id=? AND entity_type=? AND external_id=?",
         (source_id, et, ext)).fetchone()
+    existing_payload = _safe_load_dict(existing["payload_json"]) if existing else {}
+    merged_payload = _merge_provenance(existing_payload, raw_payload, source_id, cand_url, confidence, ts)
+
+    claims = N.build_claim_records({**cand, "country": country, "relevance": rel, "payload": merged_payload}, source_id,
+                                   (cand_url or (cand.get("evidence") or [{}])[0].get("url") or ""), access_date)
+    if existing:
+        old_dl = str(existing["deadline_date"] or "").strip() if "deadline_date" in existing.keys() else ""
+        if old_dl and deadline_date and old_dl != deadline_date:
+            hist = list(merged_payload.get("deadline_history") or [])
+            change_rec = {"old_date": old_dl, "new_date": deadline_date, "detected_at": ts[:10], "source_id": source_id}
+            if not any(h.get("old_date") == old_dl and h.get("new_date") == deadline_date for h in hist if isinstance(h, dict)):
+                hist.append(change_rec)
+            merged_payload["deadline_history"] = hist
+            claims.append({
+                "field_name": "deadline_change",
+                "claim_text": f"Deadline changed from {old_dl} to {deadline_date} (verify on official source)",
+                "source_url": cand_url,
+                "excerpt": f"Previous: {old_dl}; Observed: {deadline_date}",
+                "access_date": access_date,
+                "verification_status": "unverified",
+            })
+    payload_json = _dumps(merged_payload)
+    evidence_json = _dumps(cand.get("evidence") or [])
+    claims_json = _dumps(claims)
+    rel_json = _dumps(rel)
+    dedup_key = hashlib.sha1(f"{et}|{N.norm_name(cand.get('name'))}|{N.norm_name(cand.get('university') or cand.get('organization') or '')}".encode()).hexdigest()
     preserved_claims: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     if existing:
         # Preserve human verification provenance for claims whose content did not change.
@@ -855,27 +1195,45 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
                 kept_track = old_track
             else:
                 kept_track = degree_track
+            old_first = (existing["first_seen_at"] if "first_seen_at" in existing.keys() else None) or existing["discovered_at"] or ts
+            # Ignore observed_at timestamp drift inside provenance_sources when detecting unchanged content.
+            def _strip_obs(p_json: str) -> str:
+                obj = _safe_load_dict(p_json)
+                if "provenance_sources" in obj and isinstance(obj["provenance_sources"], list):
+                    obj = {**obj, "provenance_sources": [
+                        {k: v for k, v in x.items() if k != "observed_at"} if isinstance(x, dict) else x
+                        for x in obj["provenance_sources"]
+                    ]}
+                return _dumps(obj)
             unchanged = (existing["name"] == cand.get("name") and existing["summary"] == (cand.get("summary") or "")[:4000]
-                         and existing["url"] == (cand.get("url") or "")[:1000] and existing["payload_json"] == payload_json
+                         and existing["url"] == cand_url
+                         and _strip_obs(existing["payload_json"]) == _strip_obs(payload_json)
                          and existing["claims_json"] == claims_json and existing["relevance_json"] == rel_json
-                         and old_track == kept_track)
+                         and old_track == kept_track
+                         and (existing["opportunity_status"] if "opportunity_status" in existing.keys() else "undated") == opp_status
+                         and (existing["deadline_date"] if "deadline_date" in existing.keys() else None) == deadline_date)
             old_status = existing["review_status"]
             new_status = old_status if old_status not in ("pending", "needs_review") else (
                 "needs_review" if dup["match_confidence"] in ("confident", "possible") else old_status)
             conn.execute(
                 """UPDATE discovery_candidates SET run_id=?, name=?, organization=?, university=?, country=?, url=?,
                    summary=?, payload_json=?, claims_json=?, evidence_json=?, confidence=?, relevance_json=?, dedup_key=?,
-                   degree_track=?, matched_entity_type=?, matched_entity_id=?, match_confidence=?, match_reason=?, duplicate_of=?,
+                   degree_track=?, application_url=?, deadline_date=?, opportunity_status=?, first_seen_at=?, last_seen_at=?,
+                   matched_entity_type=?, matched_entity_id=?, match_confidence=?, match_reason=?, duplicate_of=?,
                    review_status=?, updated_at=? WHERE id=?""",
                 (run_id, (cand.get("name") or "")[:500], (cand.get("organization") or "")[:300],
-                 (cand.get("university") or "")[:300], country[:120], (cand.get("url") or "")[:1000],
+                 (cand.get("university") or "")[:300], country[:120], cand_url,
                  (cand.get("summary") or "")[:4000], payload_json, claims_json, evidence_json, confidence,
-                 rel_json, dedup_key, kept_track, dup["matched_entity_type"], dup["matched_entity_id"], dup["match_confidence"],
+                 rel_json, dedup_key, kept_track, app_url, deadline_date, opp_status, old_first, ts,
+                 dup["matched_entity_type"], dup["matched_entity_id"], dup["match_confidence"],
                  dup["match_reason"], dup["duplicate_of"], new_status, ts, existing["id"]),
             )
             # Keep normalized claim rows in sync with claims_json, preserving unchanged claim verification.
             conn.execute("DELETE FROM discovery_claims WHERE candidate_id=?", (existing["id"],))
             _insert_claims(conn, int(existing["id"]), claims, preserved_claims)
+            if dup.get("duplicate_of"):
+                _record_cross_source_provenance(conn, int(dup["duplicate_of"]), source_id, cand_url,
+                                                bool(raw_payload.get("official_source")), confidence, ts)
             conn.commit()
             return int(existing["id"]), ("unchanged" if unchanged else "updated")
         status = "needs_review" if dup["match_confidence"] in ("confident", "possible") else "pending"
@@ -883,17 +1241,22 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
             """INSERT INTO discovery_candidates
                (source_id, run_id, entity_type, external_id, name, organization, university, country, url, summary,
                 payload_json, claims_json, evidence_json, confidence, relevance_json, dedup_key, degree_track,
+                application_url, deadline_date, opportunity_status, first_seen_at, last_seen_at,
                 matched_entity_type, matched_entity_id, match_confidence, match_reason, review_status, duplicate_of,
                 discovered_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (source_id, run_id, et, ext, (cand.get("name") or "")[:500], (cand.get("organization") or "")[:300],
-             (cand.get("university") or "")[:300], country[:120], (cand.get("url") or "")[:1000],
+             (cand.get("university") or "")[:300], country[:120], cand_url,
              (cand.get("summary") or "")[:4000], payload_json, claims_json, evidence_json, confidence,
-             rel_json, dedup_key, degree_track, dup["matched_entity_type"], dup["matched_entity_id"], dup["match_confidence"],
+             rel_json, dedup_key, degree_track, app_url, deadline_date, opp_status, ts, ts,
+             dup["matched_entity_type"], dup["matched_entity_id"], dup["match_confidence"],
              dup["match_reason"], status, dup["duplicate_of"], ts, ts),
         )
         cid = int(cur.lastrowid)
         _insert_claims(conn, cid, claims)
+        if dup.get("duplicate_of"):
+            _record_cross_source_provenance(conn, int(dup["duplicate_of"]), source_id, cand_url,
+                                            bool(raw_payload.get("official_source")), confidence, ts)
         conn.commit()
         return cid, "inserted"
     except Exception:
@@ -946,12 +1309,30 @@ def list_candidates(conn: sqlite3.Connection, filters: dict[str, str] | None = N
             "COALESCE(json_array_length(relevance_json, '$.research_tags.weak_primary'), 0) > 0 OR "
             "COALESCE(json_array_length(relevance_json, '$.research_tags.secondary'), 0) > 0))"
         )
+    if filters.get("opportunity_status"):
+        os_val = filters["opportunity_status"].strip().lower()
+        if os_val == "active":
+            where.append("opportunity_status IN ('open','upcoming','undated')")
+        elif os_val in VALID_OPPORTUNITY_STATUSES:
+            where.append("opportunity_status=?"); params.append(os_val)
+    if filters.get("has_deadline") == "1":
+        where.append("(deadline_date IS NOT NULL AND deadline_date != '')")
+    elif filters.get("has_deadline") == "0":
+        where.append("(deadline_date IS NULL OR deadline_date = '')")
     if filters.get("verification") == "needs_evidence":
         where.append("review_status='needs_evidence'")
     sql = "SELECT * FROM discovery_candidates"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY CASE review_status WHEN 'needs_review' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id DESC LIMIT ?"
+    sort_key = (filters.get("sort") or "").strip().lower()
+    if sort_key == "deadline_asc":
+        sql += " ORDER BY CASE WHEN deadline_date IS NULL OR deadline_date = '' THEN 1 ELSE 0 END, deadline_date ASC, id DESC LIMIT ?"
+    elif sort_key == "deadline_desc":
+        sql += " ORDER BY CASE WHEN deadline_date IS NULL OR deadline_date = '' THEN 1 ELSE 0 END, deadline_date DESC, id DESC LIMIT ?"
+    elif sort_key == "recent":
+        sql += " ORDER BY id DESC LIMIT ?"
+    else:
+        sql += " ORDER BY CASE review_status WHEN 'needs_review' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id DESC LIMIT ?"
     params.append(limit)
     return [_candidate_dict(r) for r in conn.execute(sql, params).fetchall()]
 
@@ -988,6 +1369,11 @@ def candidate_stats(conn: sqlite3.Connection) -> dict[str, Any]:
         key = r["degree_track"] if r["degree_track"] in by_track else "unknown"
         by_track[key] += r["n"]
     totals["by_track"] = by_track
+    by_opp = {st: 0 for st in VALID_OPPORTUNITY_STATUSES}
+    for r in conn.execute("SELECT opportunity_status, COUNT(*) AS n FROM discovery_candidates GROUP BY opportunity_status"):
+        key = r["opportunity_status"] if r["opportunity_status"] in by_opp else "undated"
+        by_opp[key] += r["n"]
+    totals["by_opportunity_status"] = by_opp
     totals["needs_verification"] = conn.execute(
         "SELECT COUNT(*) FROM discovery_claims WHERE verification_status='unverified'").fetchone()[0]
     totals["needs_verification_active"] = conn.execute(
@@ -1160,7 +1546,9 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         return pid, f"Created new professor {pid} with stage triaged and status not_contacted; review it before outreach."
     if et in ("scholarship", "funding"):
         sid = _next_id(conn, "scholarships", "id", "DISC")
-        elig = (rel.get("eligibility_signals") or {}).get("iranian_eligibility") or {}
+        elig_root = rel.get("eligibility_signals") or {}
+        elig = elig_root.get("citizenship_eligibility") or elig_root.get("iranian_eligibility") or {}
+        checked_cit = str(elig.get("checked_citizenship") or "").strip()
         funding = rel.get("funding_signals") or {}
         uni = (cand.get("university") or cand.get("organization") or "").strip()
         deg_level = {"phd": "phd", "masters": "master", "both": "both", "undergrad": "bachelor"}.get(degree_track, "unknown")
@@ -1196,7 +1584,7 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
                 comp_parts.append(lbl)
         summary_parts = []
         if paid_sig == "unpaid":
-            summary_parts.append("UNPAID / unfunded signal — verify on official page")
+            summary_parts.append("UNPAID / unfunded signal; verify on official page")
         if comp_parts:
             summary_parts.append("Signals: " + "; ".join(comp_parts))
         funding_summary_text = " | ".join(summary_parts)[:1500]
@@ -1204,9 +1592,12 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         if paid_sig == "unpaid" and funding_level_val in ("partial", "unknown"):
             funding_level_val = "unknown"
         elig_ev = " ".join(str(elig.get("evidence") or "").split())[:300]
-        elig_notes = f"Unknown — unverified discovery signal: {elig.get('status','unknown')}; verify Iranian eligibility separately."
+        verify_target = f"{checked_cit} eligibility" if checked_cit else "citizenship/nationality eligibility"
+        elig_notes = f"Unknown; unverified discovery signal: {elig.get('status','unknown')}. Verify {verify_target} on the official page."
         if elig_ev:
             elig_notes += f' Evidence: "{elig_ev}"'
+        app_url_val = str(cand.get("application_url") or _payload(cand).get("application_url") or "").strip()
+        extra_note = f"\nApplication URL: {app_url_val}" if app_url_val and app_url_val != url else ""
         conn.execute(
             """INSERT INTO scholarships(id, created_at, updated_at, manually_edited, archived, name, university, country,
                degree_level, description, official_url, scholarship_url, funding_category, funding_level, funding_summary,
@@ -1214,10 +1605,10 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
                source_file, source_id, source_url, source_evidence, access_date, evidence_confidence, notes)
                VALUES (?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,'unknown',?,'unverified','upcoming',?, 'discovery', ?,?,?,?,?,?)""",
             (sid, ts, ts, name[:300], uni[:300], country, deg_level, summary,
-             url, url, "discovery", funding_level_val, funding_summary_text, elig_notes,
+             url, app_url_val or url, "discovery", funding_level_val, funding_summary_text, elig_notes,
              prog_id, f"{cand['source_id']}:{cand['external_id']}", url, summary[:2000],
              ts[:10], "unverified_discovery",
-             f"{note}\nDegree track: {degree_track}; relevance priority: {rel.get('priority_score')}; research tags: {', '.join((rel.get('research_tags') or {}).get('primary') or []) or 'none'}."),
+             f"{note}\nDegree track: {degree_track}; opportunity status: {rel.get('opportunity_status') or 'undated'}; relevance priority: {rel.get('priority_score')}; research tags: {', '.join((rel.get('research_tags') or {}).get('primary') or []) or 'none'}.{extra_note}"),
         )
         # Keep funding signals in funding_summary only (do not populate structured scholarship_funding until verified).
         dl_added = _insert_unverified_deadlines(conn, prog_id, url, rel, scholarship_id=sid) if prog_id else 0
@@ -1227,7 +1618,7 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         pid = _next_id(conn, "positions", "id", "DISC-POS")
         funding = rel.get("funding_signals") or {}
         dls = rel.get("deadline_signals") or []
-        earliest_dl = min((d["date"] for d in dls if d.get("date")), default="")
+        earliest_dl = rel.get("deadline_date") or min((d["date"] for d in dls if d.get("date")), default="")
         funding_stated = ", ".join(c.get("label", "") for c in (funding.get("components") or [])) or (funding.get("paid_signal") or "")
         inst = cand.get("university") or cand.get("organization") or ""
         conn.execute(
@@ -1240,17 +1631,33 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         return pid, f"Created position {pid} (track={degree_track}) in positions; verify details before applying."
     if et == "internship":
         iid = _next_id(conn, "internships", "id", "DISC-INT")
+        intern_meta = _payload(cand).get("internship_details") or {}
         paid_sig = (rel.get("funding_signals") or {}).get("paid_signal") or ""
         paid = "paid" if paid_sig == "paid_or_funded" else "unpaid" if paid_sig == "unpaid" else ""
-        mode = "remote" if "remote" in summary.lower() else "hybrid" if "hybrid" in summary.lower() else ""
+        mode = str(intern_meta.get("work_mode") or "").strip().lower()
+        if mode not in ("remote", "hybrid", "onsite"):
+            mode = "remote" if "remote" in summary.lower() else "hybrid" if "hybrid" in summary.lower() else ""
+        pay_text = str(intern_meta.get("compensation") or "").strip() or (
+            ((rel.get("funding_signals") or {}).get("components") or [{}])[0].get("label", "")
+            if rel.get("funding_signals", {}).get("components") else ""
+        )
+        app_url_val = str(cand.get("application_url") or _payload(cand).get("application_url") or "").strip()
+        extra_bits = []
+        if intern_meta.get("duration"):
+            extra_bits.append(f"Duration: {intern_meta['duration']}")
+        if rel.get("deadline_date"):
+            extra_bits.append(f"Deadline (unconfirmed): {rel['deadline_date']}")
+        if app_url_val and app_url_val != url:
+            extra_bits.append(f"Application URL: {app_url_val}")
+        extra_note = ("\n" + " | ".join(extra_bits)) if extra_bits else ""
         conn.execute(
             """INSERT INTO internships(id, created_at, updated_at, manually_edited, archived, organization, position,
                field, country, mode, paid, pay_text, official_url, status, verification_status, notes,
                source_file, source_id, source_url, access_date)
                VALUES (?,?,?,0,0,?,?,?,?,?,?,?,?,'unknown','unverified',?,'discovery',?,?,?)""",
             (iid, ts, ts, cand.get("organization") or "", name[:300], "", country, mode, paid,
-             ((rel.get("funding_signals") or {}).get("components") or [{}])[0].get("label", "") if rel.get("funding_signals", {}).get("components") else "",
-             url, f"{note}\n{summary}\nSource: {url}", f"{cand['source_id']}:{cand['external_id']}", url, ts[:10]),
+             pay_text[:300], url, f"{note}\n{summary}{extra_note}\nSource: {url}",
+             f"{cand['source_id']}:{cand['external_id']}", url, ts[:10]),
         )
         return iid, f"Created internship record {iid} with verification_status=unverified; benefits not marked guaranteed."
     return (cand.get("url") or f"candidate-{cand['id']}",

@@ -22,6 +22,8 @@ class ConnectorContext:
     extra: dict[str, Any] = field(default_factory=dict)
     tracks: tuple[str, ...] = ("masters", "phd")
     topics: tuple[str, ...] = ()
+    target_countries: tuple[str, ...] = ()
+    citizenship: str = ""
     contact_email: str = ""
     mode: str = "auto"
 

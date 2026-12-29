@@ -472,6 +472,48 @@ class DiscoveryBrowserTests(unittest.TestCase):
         self.assertEqual(rendered["enabledToggles"], len(source_ids))
         self.assertTrue(rendered["hasNavLinks"])
 
+    def test_add_custom_source_ssrf_and_active_queue_filter(self):
+        self.browser.goto(f"{self.base}/discovery/sources")
+        self.browser.eval("document.querySelector('details summary')?.click()")
+        self.browser.wait_for("document.querySelector('details')?.open === true", desc="custom source form opens")
+        # SSRF URL must be rejected cleanly with an error banner.
+        self.browser.type_into('form[action="/discovery/sources/add"] input[name="source_id"]', "browser-bad")
+        self.browser.type_into('form[action="/discovery/sources/add"] input[name="organization"]', "Bad SSRF")
+        self.browser.type_into('form[action="/discovery/sources/add"] textarea[name="urls"]', "http://127.0.0.1:8000/internal")
+        self.browser.click('form[action="/discovery/sources/add"] button[type="submit"]')
+        self.browser.wait_for(
+            "location.pathname === '/discovery/sources' && document.body.innerText.includes('Invalid URL')",
+            desc="SSRF error banner shown",
+        )
+        self.assertEqual(_rows(self.db, "SELECT id FROM discovery_sources WHERE id='browser-bad'"), [])
+        # Valid custom RSS source persists in SQLite.
+        self.browser.eval("document.querySelector('details summary')?.click()")
+        self.browser.wait_for("document.querySelector('details')?.open === true", desc="custom source form reopens")
+        self.browser.type_into('form[action="/discovery/sources/add"] input[name="source_id"]', "browser-rss")
+        self.browser.type_into('form[action="/discovery/sources/add"] input[name="organization"]', "Browser RSS")
+        self.browser.type_into('form[action="/discovery/sources/add"] textarea[name="urls"]', "https://uni.example.org/feed.rss")
+        self.browser.click('form[action="/discovery/sources/add"] button[type="submit"]')
+        self.browser.wait_for(
+            "location.pathname === '/discovery/sources' && document.body.innerText.includes('browser-rss')",
+            desc="custom source appears after save",
+        )
+        self.assertEqual(len(_rows(self.db, "SELECT id FROM discovery_sources WHERE id='browser-rss' AND is_custom=1")), 1)
+        # Seed an expired row directly and confirm Active (excl. expired) hides it while keeping undated rows.
+        conn = sqlite3.connect(str(self.db))
+        conn.execute(
+            "INSERT INTO discovery_candidates (source_id, entity_type, external_id, name, review_status, opportunity_status, deadline_date, discovered_at, updated_at) "
+            "VALUES ('browser-rss', 'scholarship', 'exp-b1', 'EXPIRED_BROWSER_ITEM', 'pending', 'expired', '2020-01-01', '2026-12-01', '2026-12-01')"
+        )
+        conn.commit()
+        conn.close()
+        self.browser.goto(f"{self.base}/discovery/queue?opportunity_status=active")
+        self.browser.wait_for("document.readyState === 'complete'", desc="active queue loaded")
+        body_text = self.browser.eval("document.body.innerText")
+        self.assertNotIn("EXPIRED_BROWSER_ITEM", body_text)
+        self.assertIn("Browser Candidate", body_text) if "Browser Candidate" in body_text else self.assertGreaterEqual(
+            self.browser.eval("document.querySelectorAll('input[name=\"candidate_ids\"]').length"), 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

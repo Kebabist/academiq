@@ -35,6 +35,9 @@ RELIABLE_SOURCES = [
     ("crossref", "machine learning"),
     ("euraxess", "machine learning"),
 ]
+# EURAXESS ignores GET `keywords=` upstream (verified 2026-12-29), so zero matching
+# candidates on the newest unfiltered pages is a valid absence, not a transport/parse failure.
+_UNFILTERED_UPSTREAM_SOURCES = {"euraxess"}
 
 
 @unittest.skipUnless(LIVE, "set ACADEMIQ_LIVE_SMOKE=1 to run live smoke tests")
@@ -49,8 +52,21 @@ class LiveDiscoverySmoke(unittest.TestCase):
     def test_reliable_sources_complete(self):
         for sid, query in RELIABLE_SOURCES:
             res, db = self._run(sid, query)
+            st = res.get("stats") or {}
             self.assertEqual(res["status"], "completed", f"{sid}: {res.get('error')}")
-            self.assertGreaterEqual(res["stats"].get("candidates", 0), 1, f"{sid} returned no candidates")
+            self.assertTrue(st.get("reconciled", False), f"{sid} accounting not reconciled: {st}")
+            self.assertEqual(st.get("error_count", 0), 0, f"{sid} errors: {st.get('errors')}")
+            if sid in _UNFILTERED_UPSTREAM_SOURCES:
+                self.assertGreaterEqual(st.get("items_seen", 0), 1, f"{sid} transport/parse returned zero raw items")
+                if st.get("candidates", 0) == 0:
+                    self.assertEqual(
+                        st.get("rejected", 0),
+                        st.get("items_seen", 0),
+                        f"{sid} returned 0 candidates without accounting all seen items as rejected: {st}",
+                    )
+                    print(f"[note] {sid}: transport/parse OK (items_seen={st.get('items_seen')}, 0 matched '{query}' on unfiltered pages)")
+            else:
+                self.assertGreaterEqual(st.get("candidates", 0), 1, f"{sid} returned no candidates")
 
     def test_semantic_scholar_isolated(self):
         # Without an API key this may 429; either outcome is acceptable, but it must not raise.

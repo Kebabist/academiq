@@ -47,6 +47,72 @@ FUNDING_PATTERNS: list[tuple[str, str, re.Pattern]] = [
     ("fees", "compulsory fees", re.compile(r"\b(fees? (?:covered|waived)|registration fee|tuition fees?)\b", re.I)),
     ("research_allowance", "research/travel allowance", re.compile(r"\b(research allowance|conference (?:grant|travel)|research grant|mobility allowance)\b", re.I)),
 ]
+_AMOUNT_RE = re.compile(
+    r"(?P<currency>EUR|USD|GBP|CHF|CAD|AUD|SEK|NOK|DKK|SGD|JPY|€|\$|£)\s*(?P<amount>\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d{2,6})"
+    r"(?:\s*(?:/|per\s+)(?P<period>month|mo|year|yr|annum|semester|week))?|"
+    r"(?P<amount2>\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d{2,6})\s*(?P<currency2>EUR|USD|GBP|CHF|CAD|AUD|SEK|NOK|DKK|SGD|JPY|euros?|dollars?|pounds?)"
+    r"(?:\s*(?:/|per\s+)(?P<period2>month|mo|year|yr|annum|semester|week))?",
+    re.I,
+)
+_REQ_DOCS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("CV", re.compile(r"\b(?:cv|curriculum\s+vitae|resume)\b", re.I)),
+    ("transcript", re.compile(r"\b(?:academic\s+)?transcripts?\b", re.I)),
+    ("motivation letter", re.compile(r"\b(?:motivation\s+letter|statement\s+of\s+purpose|cover\s+letter|personal\s+statement)\b", re.I)),
+    ("reference letters", re.compile(r"\b(?:letters?\s+of\s+recommendation|reference\s+letters?|referees?)\b", re.I)),
+    ("research proposal", re.compile(r"\b(?:research\s+proposal|research\s+plan|thesis\s+proposal)\b", re.I)),
+    ("language certificate", re.compile(r"\b(?:ielts|toefl|english\s+proficiency|language\s+certificate)\b", re.I)),
+    ("passport", re.compile(r"\b(?:passport|copy\s+of\s+id|proof\s+of\s+nationality)\b", re.I)),
+]
+_DURATION_RE = re.compile(
+    r"\b(\d{1,2}(?:\s*(?:-|to|–)\s*\d{1,2})?\s*(?:weeks?|months?|years?))\b",
+    re.I,
+)
+_OPEN_SIGNAL_RE = re.compile(
+    r"\b(applications?\s+(?:are\s+)?(?:now\s+)?open(?!\s+(?:on|from|in|soon|later|next)\b)|currently\s+accepting\s+applications?|accepting\s+applications?|apply\s+now|open\s+for\s+applications?)\b",
+    re.I,
+)
+_UPCOMING_SIGNAL_RE = re.compile(
+    r"\b(applications?\s+(?:will\s+)?open\s+(?:soon|in\s+[A-Za-z]+\s+20\d{2}|later)|not\s+yet\s+open|opening\s+soon|opens?\s+on\s+|next\s+(?:call|round|cycle)\s+opens?)\b",
+    re.I,
+)
+_CLOSED_SIGNAL_RE = re.compile(
+    r"\b(applications?\s+(?:are\s+)?(?:now\s+)?closed|call\s+(?:is\s+)?closed|deadline\s+has\s+passed|no\s+longer\s+accepting|closed\s+for\s+applications?)\b",
+    re.I,
+)
+_OPEN_DATE_RE = re.compile(
+    r"\b(?:applications?\s+open(?:s|ing)?|call\s+opens?|opens?\s+(?:on|from)|portal\s+opens?)\s*[:\-]?\s*"
+    r"(?P<date>20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]20\d{2}|"
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d{2}|"
+    r"\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+20\d{2})",
+    re.I,
+)
+_DEMONYMS: dict[str, tuple[str, ...]] = {
+    "iran": ("iran", "iranian"),
+    "germany": ("germany", "german"),
+    "france": ("france", "french"),
+    "united kingdom": ("united kingdom", "uk", "british"),
+    "united states": ("united states", "us", "american"),
+    "canada": ("canada", "canadian"),
+    "india": ("india", "indian"),
+    "china": ("china", "chinese"),
+    "turkey": ("turkey", "turkish", "turkiye"),
+    "pakistan": ("pakistan", "pakistani"),
+    "nigeria": ("nigeria", "nigerian"),
+    "egypt": ("egypt", "egyptian"),
+    "brazil": ("brazil", "brazilian"),
+    "italy": ("italy", "italian"),
+    "spain": ("spain", "spanish"),
+    "switzerland": ("switzerland", "swiss"),
+    "netherlands": ("netherlands", "dutch"),
+    "sweden": ("sweden", "swedish"),
+    "finland": ("finland", "finnish"),
+    "norway": ("norway", "norwegian"),
+    "japan": ("japan", "japanese"),
+    "south korea": ("south korea", "korean"),
+    "australia": ("australia", "australian"),
+    "ukraine": ("ukraine", "ukrainian"),
+    "russia": ("russia", "russian"),
+}
 FUNDED_RE = re.compile(r"\b(fully funded|full funding|scholarship|fellowship|grant|stipend|paid|salary|remuneration|funded)\b", re.I)
 UNPAID_RE = re.compile(
     r"\b(unpaid|no (?:salary|stipend|compensation|funding|pay)|not (?:funded|paid)|unfunded|"
@@ -281,8 +347,220 @@ def extract_funding(text: str) -> dict[str, Any]:
         level = "partial"
     else:
         level = "unknown"
-    return {"components": components, "funding_level": level, "paid_signal": paid,
-            "guaranteed": None, "note": "signals from source text only; verify before relying on them"}
+    amounts: list[dict[str, Any]] = []
+    seen_amt: set[tuple[str, str, str]] = set()
+    curr_map = {"€": "EUR", "$": "USD", "£": "GBP", "euro": "EUR", "euros": "EUR",
+                "dollar": "USD", "dollars": "USD", "pound": "GBP", "pounds": "GBP"}
+    for am in _AMOUNT_RE.finditer(t):
+        raw_cur = (am.group("currency") or am.group("currency2") or "").strip()
+        raw_amt = (am.group("amount") or am.group("amount2") or "").strip()
+        raw_per = (am.group("period") or am.group("period2") or "").strip().lower()
+        cur = curr_map.get(raw_cur.lower(), raw_cur.upper())
+        key = (cur, raw_amt, raw_per)
+        if not cur or not raw_amt or key in seen_amt:
+            continue
+        seen_amt.add(key)
+        amounts.append({
+            "currency": cur,
+            "amount": raw_amt,
+            "period": raw_per or None,
+            "excerpt": _snippet(t, am.start(), 90),
+        })
+        if len(amounts) >= 5:
+            break
+    return {
+        "components": components,
+        "amounts": amounts,
+        "funding_level": level,
+        "paid_signal": paid,
+        "guaranteed": None,
+        "note": "signals from source text only; verify before relying on them",
+    }
+
+
+def extract_required_documents(text: str) -> list[str]:
+    t = norm_text(text)
+    if not t:
+        return []
+    return [label for label, pat in _REQ_DOCS_PATTERNS if pat.search(t)]
+
+
+def extract_internship_details(text: str) -> dict[str, Any]:
+    t = norm_text(text)
+    low = t.lower()
+    if re.search(r"\bremote\b", low):
+        work_mode = "remote"
+    elif re.search(r"\bhybrid\b", low):
+        work_mode = "hybrid"
+    elif re.search(r"\b(on[- ]site|in[- ]person|campus[- ]based)\b", low):
+        work_mode = "onsite"
+    else:
+        work_mode = "unknown"
+    m_dur = _DURATION_RE.search(t)
+    funding = extract_funding(t)
+    comp = ""
+    if funding["paid_signal"] == "unpaid":
+        comp = "unpaid"
+    elif funding["amounts"]:
+        first = funding["amounts"][0]
+        comp = f"{first['currency']} {first['amount']}" + (f"/{first['period']}" if first["period"] else "")
+    elif funding["paid_signal"] == "paid_or_funded":
+        comp = "paid/funded (amount unspecified)"
+    return {
+        "work_mode": work_mode,
+        "duration": m_dur.group(1) if m_dur else "",
+        "compensation": comp,
+        "required_documents": extract_required_documents(t),
+    }
+
+
+def _deadline_sort_dates(deadlines: list[dict[str, Any]]) -> list[str]:
+    valid: list[str] = []
+    for d in deadlines or []:
+        if not isinstance(d, dict):
+            continue
+        raw = str(d.get("date") or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            continue
+        try:
+            date.fromisoformat(raw)
+        except ValueError:
+            continue
+        valid.append(raw)
+    return sorted(set(valid))
+
+
+def classify_opportunity_status(
+    deadlines: list[dict[str, Any]],
+    text: str = "",
+    *,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Evidence-based opportunity status: open | upcoming | expired | undated.
+
+    A distant valid future deadline does NOT imply 'upcoming'; 'upcoming' requires
+    credible evidence that applications have not opened yet (such as a future
+    opening date or explicit statement). Conflicting signals stay conservative.
+    """
+    ref_today = today or date.today()
+    t = norm_text(text)
+    valid_dates = _deadline_sort_dates(deadlines)
+    future_dates = [ds for ds in valid_dates if date.fromisoformat(ds) >= ref_today]
+    past_dates = [ds for ds in valid_dates if date.fromisoformat(ds) < ref_today]
+
+    future_open_date: str | None = None
+    open_date_excerpt: str | None = None
+    for m in _OPEN_DATE_RE.finditer(t):
+        parsed = parse_iso_date(m.group("date"))
+        if parsed and date.fromisoformat(parsed) > ref_today:
+            future_open_date = parsed
+            open_date_excerpt = _snippet(t, m.start(), 90)
+            break
+
+    open_match = _OPEN_SIGNAL_RE.search(t) if t else None
+    upcoming_match = _UPCOMING_SIGNAL_RE.search(t) if t else None
+    closed_match = _CLOSED_SIGNAL_RE.search(t) if t else None
+
+    if future_dates:
+        # Pick the earliest active future deadline as the canonical deadline_date.
+        chosen_dl = future_dates[0]
+        if future_open_date and not open_match:
+            return {
+                "status": "upcoming",
+                "deadline_date": chosen_dl,
+                "reason": f"opening date {future_open_date} is in the future (deadline {chosen_dl})",
+                "evidence": open_date_excerpt,
+            }
+        if upcoming_match and not open_match and not past_dates:
+            return {
+                "status": "upcoming",
+                "deadline_date": chosen_dl,
+                "reason": f"source indicates applications are not yet open (deadline {chosen_dl})",
+                "evidence": _snippet(t, upcoming_match.start(), 90),
+            }
+        if closed_match and not open_match:
+            return {
+                "status": "undated",
+                "deadline_date": chosen_dl,
+                "reason": f"conflicting signals: future date {chosen_dl} alongside closed-application text",
+                "evidence": _snippet(t, closed_match.start(), 90),
+            }
+        return {
+            "status": "open",
+            "deadline_date": chosen_dl,
+            "reason": (
+                f"active application cycle with future deadline {chosen_dl}"
+                if not open_match
+                else f"source states applications are open (deadline {chosen_dl})"
+            ),
+            "evidence": _snippet(t, open_match.start(), 90) if open_match else None,
+        }
+
+    # No valid future deadline found.
+    if future_open_date:
+        if open_match:
+            return {
+                "status": "undated",
+                "deadline_date": past_dates[-1] if past_dates else None,
+                "reason": f"conflicting open/upcoming signals (opening date {future_open_date})",
+                "evidence": open_date_excerpt,
+            }
+        return {
+            "status": "upcoming",
+            "deadline_date": None,
+            "reason": f"applications open on {future_open_date}",
+            "evidence": open_date_excerpt,
+        }
+
+    if past_dates:
+        if open_match and not closed_match:
+            return {
+                "status": "undated",
+                "deadline_date": past_dates[-1],
+                "reason": f"conflicting signals: past deadline {past_dates[-1]} alongside open text; verify cycle",
+                "evidence": _snippet(t, open_match.start(), 90),
+            }
+        return {
+            "status": "expired",
+            "deadline_date": past_dates[-1],
+            "reason": f"all extracted deadlines have passed (latest: {past_dates[-1]})",
+            "evidence": _snippet(t, closed_match.start(), 90) if closed_match else None,
+        }
+
+    if open_match and closed_match:
+        return {
+            "status": "undated",
+            "deadline_date": None,
+            "reason": "conflicting open and closed signals with no valid deadline",
+            "evidence": _snippet(t, open_match.start(), 90),
+        }
+    if open_match:
+        return {
+            "status": "open",
+            "deadline_date": None,
+            "reason": "source states applications are open (no deadline extracted)",
+            "evidence": _snippet(t, open_match.start(), 90),
+        }
+    if upcoming_match:
+        return {
+            "status": "upcoming",
+            "deadline_date": None,
+            "reason": "source indicates applications will open later",
+            "evidence": _snippet(t, upcoming_match.start(), 90),
+        }
+    if closed_match:
+        return {
+            "status": "expired",
+            "deadline_date": None,
+            "reason": "source states applications are closed",
+            "evidence": _snippet(t, closed_match.start(), 90),
+        }
+    return {
+        "status": "undated",
+        "deadline_date": None,
+        "reason": "no valid deadline or open/closed signal found in source text",
+        "evidence": None,
+    }
 
 
 def extract_deadlines(text: str) -> list[dict[str, Any]]:
@@ -418,24 +696,60 @@ def extract_degree_levels(text: str) -> dict[str, Any]:
     }
 
 
-def extract_eligibility(text: str) -> dict[str, Any]:
+def _citizenship_terms(citizenship: str) -> tuple[str, ...]:
+    raw = norm_text(citizenship).strip().lower()
+    if not raw:
+        return ()
+    if raw in _DEMONYMS:
+        return _DEMONYMS[raw]
+    for canon, forms in _DEMONYMS.items():
+        if raw in forms:
+            return forms
+    if len(raw) >= 4:
+        return (raw,)
+    return (raw,)
+
+
+def _check_citizenship_signal(t: str, low: str, citizenship: str) -> dict[str, Any]:
+    terms = _citizenship_terms(citizenship)
+    if terms:
+        alt = "|".join(re.escape(x) for x in terms)
+        if m := re.search(rf"\b(?:{alt})\b[^.]{{0,80}}\b(?:not eligible|ineligible|excluded|not open|not accepted)\b", low):
+            return {"status": "likely_ineligible", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip()}
+        if m := re.search(rf"\b(?:except|excluding)\b[^.]{{0,40}}\b(?:{alt})\b", low):
+            return {"status": "likely_ineligible", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip()}
+        if m := re.search(rf"\bnot\s+(?:open|available|eligible)\s+to\b[^.]{{0,40}}\b(?:{alt})\b", low):
+            return {"status": "likely_ineligible", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip()}
+        if m := re.search(rf"\b(?:{alt})\b[^.]{{0,80}}\b(?:eligible|welcome|accepted|can apply|nationals?)\b", low):
+            return {"status": "likely_eligible", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip()}
+    if m := re.search(
+        r"\b(all nationalities|any nationality|international students? (?:are )?(?:eligible|welcome)|open to (?:all|international))\b"
+        r"(?![^.;]{0,40}\b(?:except|excluding|but\s+not|not\s+eligible|ineligible)\b)",
+        low,
+    ):
+        return {"status": "likely_eligible_all_nationalities", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip() or None}
+    if m := re.search(r"\b(nationals? of|citizens? of|only .{0,40} citizens?|restricted to residents?)\b", low):
+        return {"status": "restricted_other_group", "evidence": _snippet(t, m.start()), "checked_citizenship": citizenship.strip() or None}
+    return {"status": "unknown", "evidence": None, "checked_citizenship": citizenship.strip() or None}
+
+
+def extract_eligibility(text: str, citizenship: str = "") -> dict[str, Any]:
+    """Extract nationality-neutral citizenship eligibility plus degree-level signals.
+
+    When `citizenship` is empty, no nationality is assumed. `iranian_eligibility` is
+    retained only as a read-compatibility field for existing unit tests.
+    """
     t = norm_text(text)
     low = t.lower()
-    iran: dict[str, Any] = {"status": "unknown", "evidence": None}
-    if re.search(r"\b(iranian|iran)\b[^.]{0,80}\b(not eligible|ineligible|excluded|not open|not accepted)\b", low):
-        iran = {"status": "likely_ineligible", "evidence": _snippet(t, re.search(r"\biran", low).start())}
-    elif re.search(r"\b(except|excluding)\b[^.]{0,40}\b(iranian|iran)\b", low):
-        iran = {"status": "likely_ineligible", "evidence": _snippet(t, re.search(r"\biran", low).start())}
-    elif re.search(r"\bnot\s+(?:open|available|eligible)\s+to\b[^.]{0,40}\b(iranian|iran)\b", low):
-        iran = {"status": "likely_ineligible", "evidence": _snippet(t, re.search(r"\biran", low).start())}
-    elif re.search(r"\b(iranian|iran)\b[^.]{0,80}\b(eligible|welcome|accepted|can apply|nationals?)\b", low):
-        iran = {"status": "likely_eligible", "evidence": _snippet(t, re.search(r"\biran", low).start())}
-    elif re.search(r"\b(all nationalities|any nationality|international students? (?:are )?(?:eligible|welcome)|open to (?:all|international))\b", low):
-        iran = {"status": "likely_eligible_all_nationalities", "evidence": _snippet(t, re.search(r"\b(all nationalities|any nationality|international students|open to)", low).start())}
-    elif re.search(r"\b(nationals? of|citizens? of|only .{0,40} citizens?|restricted to residents?)\b", low):
-        iran = {"status": "restricted_other_group", "evidence": _snippet(t, re.search(r"\b(nationals? of|citizens? of|restricted to)", low).start())}
+    neutral = _check_citizenship_signal(t, low, citizenship)
+    # Compatibility key retained only for legacy callers/tests asserting the old key directly.
+    compat_iran = _check_citizenship_signal(t, low, "Iran")
     level = extract_degree_levels(t)
-    return {"iranian_eligibility": iran, "degree_level": level}
+    return {
+        "citizenship_eligibility": neutral,
+        "iranian_eligibility": compat_iran,
+        "degree_level": level,
+    }
 
 
 def _snippet(text: str, start: int, radius: int = 120) -> str:
@@ -478,16 +792,32 @@ def _degree_fit_score(detected_track: str, target_tracks: tuple[str, ...]) -> tu
     return 0.2, f"track '{detected_track}' does not match target ({', '.join(target_tracks)})"
 
 
-def score_relevance(entity_type: str, text: str, meta: dict[str, Any] | None = None,
-                    *, target_tracks: tuple[str, ...] | list[str] | str | None = None) -> dict[str, Any]:
+def score_relevance(
+    entity_type: str,
+    text: str,
+    meta: dict[str, Any] | None = None,
+    *,
+    target_tracks: tuple[str, ...] | list[str] | str | None = None,
+    target_countries: tuple[str, ...] | list[str] | None = None,
+    topics: tuple[str, ...] | list[str] | None = None,
+    citizenship: str = "",
+    today: date | None = None,
+) -> dict[str, Any]:
     """Separate, explainable dimensions. Missing data stays null; it is not scored as zero."""
     meta = meta or {}
     text = norm_text(text)
+    ref_today = today or date.today()
     tracks = normalize_tracks(target_tracks if target_tracks is not None else meta.get("target_tracks"))
+    eff_countries = [canonical_country(c) for c in (target_countries or meta.get("target_countries") or []) if str(c).strip()]
+    eff_topics = [str(x).strip() for x in (topics or meta.get("topics") or []) if str(x).strip()]
+    eff_citizenship = str(citizenship or meta.get("citizenship") or "").strip()
+
     research = classify_research(text)
-    eligibility = extract_eligibility(text)
+    eligibility = extract_eligibility(text, citizenship=eff_citizenship)
+    cit_elig = eligibility["citizenship_eligibility"]
     funding = extract_funding(text)
     deadlines = extract_deadlines(text)
+    opp_status = classify_opportunity_status(deadlines, text, today=ref_today)
     explicit_track = str(meta.get("degree_track") or "").strip().lower()
     if explicit_track in ("masters", "phd", "both", "postdoc", "undergrad"):
         detected_track = explicit_track
@@ -495,39 +825,108 @@ def score_relevance(entity_type: str, text: str, meta: dict[str, Any] | None = N
         detected_track = eligibility["degree_level"]["track"]
     country = canonical_country(meta.get("country"))
 
+    why_matched: list[str] = []
+    uncertain: list[str] = []
+    missing_profile: list[str] = []
+
+    low_text = text.lower()
+    matched_topics = [tp for tp in eff_topics if tp.lower() in low_text]
+    if matched_topics:
+        why_matched.append(f"profile topics matched: {', '.join(matched_topics[:5])}")
+    if research["primary"]:
+        why_matched.append(f"research tags: {', '.join(research['primary'][:4])}")
+    if not eff_topics:
+        missing_profile.append("discovery.topics")
+
     def seal(name: str, raw: float | None, reason: str) -> dict[str, Any]:
         return {"score": None if raw is None else round(max(0.0, min(1.0, raw)), 2), "reason": reason}
 
     dims: dict[str, Any] = {}
-    dims["research_area_relevance"] = seal("research_area_relevance", research["weighted_score"],
-        f"primary tags: {', '.join(research['primary']) or 'none'}; secondary: {', '.join(research['secondary']) or 'none'}")
-    if research["unknown"] and entity_type in ("university", "professor", "programme", "research_position", "research_output"):
+    base_res_score = research["weighted_score"]
+    if matched_topics:
+        base_res_score = min(1.0, max(base_res_score, 0.4 + 0.15 * len(matched_topics)))
+    res_reason = (
+        f"primary tags: {', '.join(research['primary']) or 'none'}; "
+        f"secondary: {', '.join(research['secondary']) or 'none'}"
+    )
+    if matched_topics:
+        res_reason += f"; profile topics: {', '.join(matched_topics[:5])}"
+    dims["research_area_relevance"] = seal("research_area_relevance", base_res_score, res_reason)
+    if research["unknown"] and not matched_topics and entity_type in ("university", "professor", "programme", "research_position", "research_output"):
         dims["research_area_relevance"] = seal("research_area_relevance", None, "no research-area text available")
 
     if entity_type in ("programme", "scholarship", "funding", "internship", "research_position"):
         df_score, df_reason = _degree_fit_score(detected_track, tracks)
         dims["degree_fit"] = seal("degree_fit", df_score, df_reason)
+        if detected_track in tracks or detected_track == "both":
+            why_matched.append(f"degree track match: {detected_track}")
+        elif detected_track == "unknown":
+            uncertain.append("degree track not stated in source text")
 
     if entity_type in ("scholarship", "funding", "internship", "research_position"):
         fund_raw = {"full": 1.0, "partial": 0.6, "tuition_only": 0.4, "unknown": None}[funding["funding_level"]]
         dims["funding_attractiveness"] = seal("funding_attractiveness", fund_raw,
             f"funding level: {funding['funding_level']}; components: {', '.join(c['key'] for c in funding['components']) or 'none detected'}")
-        dims["nationality_eligibility_confidence"] = seal("nationality_eligibility_confidence", None,
-            f"Iranian eligibility: {eligibility['iranian_eligibility']['status']} (unverified)")
-        if deadlines:
+        if funding["funding_level"] == "unknown":
+            uncertain.append("funding coverage not clearly specified")
+        else:
+            why_matched.append(f"funding signal: {funding['funding_level']}")
+        elig_label = f"citizenship ({eff_citizenship})" if eff_citizenship else "citizenship (not configured)"
+        dims["nationality_eligibility_confidence"] = seal(
+            "nationality_eligibility_confidence",
+            None,
+            f"{elig_label}: {cit_elig['status']} (unverified)",
+        )
+        if not eff_citizenship and cit_elig["status"] in ("unknown", "restricted_other_group"):
+            missing_profile.append("discovery.citizenship")
+        if cit_elig["status"] in ("unknown", "restricted_other_group"):
+            uncertain.append(f"eligibility unverified ({cit_elig['status']})")
+        elif cit_elig["status"] in ("likely_eligible", "likely_eligible_all_nationalities"):
+            why_matched.append(f"eligibility signal: {cit_elig['status']} (unverified)")
+
+        dl_date = opp_status["deadline_date"]
+        if opp_status["status"] == "expired":
+            dims["deadline_urgency"] = seal("deadline_urgency", None, f"expired: {opp_status['reason']}")
+            uncertain.append("deadline has passed; verify next cycle")
+        elif dl_date:
             try:
-                days = (date.fromisoformat(min(d["date"] for d in deadlines)) - date.today()).days
-                urgency = 1.0 if 0 <= days <= 14 else 0.7 if 0 <= days <= 45 else 0.4 if days > 45 else 0.1
-                dims["deadline_urgency"] = seal("deadline_urgency", urgency, f"earliest extracted date {min(d['date'] for d in deadlines)} ({days} days)")
+                days = (date.fromisoformat(dl_date) - ref_today).days
+                if opp_status["status"] == "upcoming":
+                    dims["deadline_urgency"] = seal("deadline_urgency", 0.3, opp_status["reason"])
+                else:
+                    urgency = 1.0 if 0 <= days <= 14 else 0.7 if 0 <= days <= 45 else 0.4
+                    dims["deadline_urgency"] = seal("deadline_urgency", urgency, f"deadline {dl_date} ({days} days remaining)")
             except Exception:
                 dims["deadline_urgency"] = seal("deadline_urgency", None, "deadline date could not be compared with today")
         else:
-            dims["deadline_urgency"] = seal("deadline_urgency", None, "no deadline found in source text")
+            dims["deadline_urgency"] = seal("deadline_urgency", None, opp_status["reason"])
+            if opp_status["status"] == "undated":
+                uncertain.append("deadline/cycle status unknown")
+
+    if eff_countries:
+        if country:
+            hit = any(country.lower() == c.lower() for c in eff_countries)
+            dims["target_country_fit"] = seal(
+                "target_country_fit",
+                1.0 if hit else 0.3,
+                f"{country} {'matches' if hit else 'is outside'} target_countries ({', '.join(eff_countries[:5])})",
+            )
+            if hit:
+                why_matched.append(f"country match: {country}")
+        else:
+            dims["target_country_fit"] = seal("target_country_fit", None, "country not stated in source text")
+            uncertain.append("host country not stated")
+    elif entity_type in ("scholarship", "funding", "internship", "research_position"):
+        missing_profile.append("discovery.target_countries")
+
     if entity_type in ("internship", "research_position"):
-        low = text.lower()
-        remote = "remote" if re.search(r"\bremote\b", low) else "hybrid" if re.search(r"\bhybrid\b", low) else "unknown"
-        dims["geographic_feasibility"] = seal("geographic_feasibility", 1.0 if remote == "remote" else 0.6 if remote == "hybrid" else None,
-            f"work mode text: {remote}")
+        intern = extract_internship_details(text)
+        remote = intern["work_mode"]
+        dims["geographic_feasibility"] = seal(
+            "geographic_feasibility",
+            1.0 if remote == "remote" else 0.6 if remote == "hybrid" else None,
+            f"work mode text: {remote}",
+        )
     if country:
         dims["geographic_feasibility"] = dims.get("geographic_feasibility") or seal("geographic_feasibility", None, f"country: {country}")
     if entity_type == "professor":
@@ -539,14 +938,22 @@ def score_relevance(entity_type: str, text: str, meta: dict[str, Any] | None = N
 
     available = [v["score"] for v in dims.values() if v["score"] is not None]
     priority = round(sum(available) / len(available), 2) if available else None
-    mandatory_block = eligibility["iranian_eligibility"]["status"] == "likely_ineligible"
+    # Never hardcode a nationality restriction when no citizenship is configured in profile.toml.
+    mandatory_block = bool(eff_citizenship) and cit_elig["status"] == "likely_ineligible"
     return {
         "dimensions": dims,
         "priority_score": priority,
         "degree_track": detected_track,
         "target_tracks": list(tracks),
+        "opportunity_status": opp_status["status"],
+        "opportunity_status_reason": opp_status["reason"],
+        "opportunity_status_evidence": opp_status["evidence"],
+        "deadline_date": opp_status["deadline_date"],
         "mandatory_restriction": mandatory_block,
-        "mandatory_restriction_reason": eligibility["iranian_eligibility"]["evidence"] if mandatory_block else None,
+        "mandatory_restriction_reason": cit_elig["evidence"] if mandatory_block else None,
+        "why_matched": why_matched,
+        "uncertain_criteria": uncertain,
+        "missing_profile_fields": sorted(set(missing_profile)),
         "research_tags": research,
         "funding_signals": funding,
         "eligibility_signals": eligibility,

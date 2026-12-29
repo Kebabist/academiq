@@ -56,6 +56,7 @@ Edit `profile.toml`. The important parts for outreach:
 - `[venues]` — which venues count as strong/moderate for *your field*
   (built-in preset: `theory`; ship your own `.toml` and point at it)
 - `[self_filter]` — how the Gmail backfill recognizes your own addresses
+- `[discovery]` — research `topics`, `tracks` (`["masters", "phd"]`), `target_countries`, optional `contact_email`, and optional `citizenship` (leave empty for neutral checks). See [discovery.md](discovery.md).
 - `timezone` — display timezone for every timestamp in the UI
 
 ## Scoring pass

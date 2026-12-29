@@ -9,6 +9,7 @@ from .orcid import OrcidSearchConnector
 from .crossref import CrossrefWorksConnector
 from .euraxess import EuraxessJobsConnector
 from .official_pages import OfficialPageConnector
+from .rss_feed import RssFeedConnector
 
 CONNECTORS: dict[str, type[BaseConnector]] = {
     "ror": RorConnector,
@@ -20,6 +21,7 @@ CONNECTORS: dict[str, type[BaseConnector]] = {
     "crossref_works": CrossrefWorksConnector,
     "euraxess_jobs": EuraxessJobsConnector,
     "official_page": OfficialPageConnector,
+    "rss_feed": RssFeedConnector,
 }
 
 

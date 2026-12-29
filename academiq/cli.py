@@ -97,8 +97,7 @@ def cmd_serve(args):
     import uvicorn
     # validate DB up-front with a friendly error
     db_path = paths.find_db(args.db)
-    if args.db:
-        os.environ["ACADEMIQ_DB_PATH"] = str(db_path)
+    os.environ["ACADEMIQ_DB_PATH"] = str(db_path)
     # Apply pending additive migrations (with automatic backup) BEFORE opening browser or serving.
     try:
         applied = _ensure_migrated(db_path, quiet=True)
@@ -431,8 +430,53 @@ def cmd_discovery(args):
     if sub == "sources":
         conn = dstore.connect(db_path)
         try:
-            for s in dstore.list_sources(conn):
-                print(f"{s['id']:26} enabled={s['enabled']} schedule={s['schedule_days']}d connector={s['connector']} last_ok={s.get('last_success_at') or '-'} last_err={s.get('last_failure_at') or '-'}")
+            srcs = dstore.list_sources(conn)
+            if getattr(args, "json", False):
+                print(json.dumps(srcs, ensure_ascii=False, indent=2))
+                return
+            for s in srcs:
+                ents = ",".join(s.get("supported_entities_list") or [])
+                custom = " custom" if s.get("is_custom") else ""
+                print(
+                    f"{s['id']:26} enabled={s['enabled']} schedule={s['schedule_days']}d "
+                    f"connector={s['connector']}{custom} entities={ents} "
+                    f"next_due={s.get('due_label') or '-'} "
+                    f"last_ok={s.get('last_success_at') or '-'} "
+                    f"last_err={s.get('last_failure_at') or '-'}"
+                )
+        finally:
+            conn.close()
+        return
+    if sub == "add-source":
+        conn = dstore.connect(db_path)
+        try:
+            ok, msg = dstore.add_custom_source(
+                conn,
+                source_id=args.id,
+                organization=args.name,
+                urls=args.url,
+                connector=args.connector,
+                entity_types=args.entities,
+                allowed_hosts=args.allowed_hosts or "",
+                schedule_days=args.schedule_days,
+                country_hint=args.country or "",
+                keywords=args.keywords or "",
+                official=1 if args.official else 0,
+                enabled=1 if args.enable else 0,
+            )
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            if not ok:
+                sys.exit(2)
+        finally:
+            conn.close()
+        return
+    if sub == "remove-source":
+        conn = dstore.connect(db_path)
+        try:
+            ok, msg = dstore.delete_custom_source(conn, args.id)
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            if not ok:
+                sys.exit(2)
         finally:
             conn.close()
         return
@@ -461,6 +505,13 @@ def cmd_discovery(args):
         if args.interval is not None and args.interval < 1:
             print("error: --interval must be >= 1 second.", file=sys.stderr)
             sys.exit(2)
+        if getattr(args, "run_once", False):
+            result = dservice.run_sources(db_path, due=True, limit=args.limit,
+                                          tracks=getattr(args, "track", None), trigger="scheduled")
+            print(f"Completed: {result['completed']} | With errors: {result.get('completed_with_errors', 0)} | Failed: {result['failed']} | Skipped: {result['skipped']}")
+            if result["failed"] > 0:
+                sys.exit(1)
+            return
         if args.interval:
             import time
             iterations = args.iterations or 1
@@ -472,7 +523,7 @@ def cmd_discovery(args):
                 if i + 1 < iterations:
                     time.sleep(max(1, args.interval))
         else:
-            print("Scheduled collection: run `academiq discovery run --due` from Windows Task Scheduler,")
+            print("Scheduled collection: run `academiq discovery run --due` or `academiq discovery schedule --run-once`,")
             print("or run `academiq discovery schedule --interval 3600 --iterations 24` for a local loop.")
         return
     if sub == "scheduler":
@@ -518,6 +569,10 @@ def cmd_discovery(args):
         cron_cmd = " ".join(shlex.quote(x) for x in [program] + base_args + ["discovery", "run", "--due", "--limit", str(limit_val), "--db", db_str])
         cd_path = shlex.quote(str(Path(db_path).parent.parent))
         print(f"  {cron_expr} cd {cd_path} && {cron_cmd} >> /tmp/academiq-discovery.log 2>&1")
+        print()
+        print("Linux systemd user timer (~/.config/systemd/user/academiq-discovery.{service,timer}):")
+        print(f"  [Service] Type=oneshot | WorkingDirectory={Path(db_path).parent.parent} | ExecStart={cron_cmd}")
+        print(f"  [Timer] OnUnitActiveSec={interval}min | Persistent=true")
         print()
         if getattr(args, "apply", False) and getattr(args, "remove", False):
             print("error: --apply and --remove are mutually exclusive.", file=sys.stderr)
@@ -747,8 +802,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_ds.add_argument("--db", help="path to academiq.sqlite")
     p_ds.set_defaults(fn=cmd_discovery)
     p_dsrc = d_sub.add_parser("sources", help="list registered discovery sources")
+    p_dsrc.add_argument("--json", action="store_true", help="emit JSON output")
     p_dsrc.add_argument("--db", help="path to academiq.sqlite")
     p_dsrc.set_defaults(fn=cmd_discovery)
+    p_dadd = d_sub.add_parser("add-source", help="register a custom official_page or rss_feed source")
+    p_dadd.add_argument("--id", required=True, help="stable source id (lowercase a-z, 0-9, -, _)")
+    p_dadd.add_argument("--name", required=True, help="display name / organization")
+    p_dadd.add_argument("--url", required=True, action="append", help="http/https URL (repeatable)")
+    p_dadd.add_argument("--connector", choices=["official_page", "rss_feed"], required=True)
+    p_dadd.add_argument("--entities", default="scholarship,internship", help="comma-separated categories")
+    p_dadd.add_argument("--allowed-hosts", default="", help="comma-separated allowed hostnames")
+    p_dadd.add_argument("--schedule-days", type=float, default=7.0, help="collection interval in days")
+    p_dadd.add_argument("--country", default="", help="optional country hint")
+    p_dadd.add_argument("--keywords", default="", help="optional comma-separated keyword filter")
+    p_dadd.add_argument("--official", action="store_true", help="mark as official institutional source")
+    p_dadd.add_argument("--enable", action="store_true", help="enable immediately (defaults to disabled)")
+    p_dadd.add_argument("--db", help="path to academiq.sqlite")
+    p_dadd.set_defaults(fn=cmd_discovery)
+    p_drm = d_sub.add_parser("remove-source", help="remove a custom discovery source")
+    p_drm.add_argument("id", help="custom source id")
+    p_drm.add_argument("--db", help="path to academiq.sqlite")
+    p_drm.set_defaults(fn=cmd_discovery)
     p_drev = d_sub.add_parser("review", help="list candidates or apply a review action")
     p_drev.add_argument("--status", help="filter status")
     p_drev.add_argument("--entity", help="filter entity type")
@@ -760,6 +834,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_drev.add_argument("--db", help="path to academiq.sqlite")
     p_drev.set_defaults(fn=cmd_discovery)
     p_dsch = d_sub.add_parser("schedule", help="run due sources (scheduler-friendly)")
+    p_dsch.add_argument("--run-once", action="store_true", help="run due enabled sources once and exit")
     p_dsch.add_argument("--interval", type=int, help="seconds between scheduled passes")
     p_dsch.add_argument("--iterations", type=int, default=1)
     p_dsch.add_argument("--limit", type=int, default=10)

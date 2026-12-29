@@ -80,3 +80,12 @@ def canonical_country(value: str | None) -> str:
     if low in _ALIASES:
         return _ALIASES[low]
     return raw
+
+
+def known_country_names() -> tuple[str, ...]:
+    """Return deduplicated canonical country display names for text extraction."""
+    seen: dict[str, None] = {}
+    for name in _iso2_map().values():
+        if name:
+            seen[name] = None
+    return tuple(seen.keys())

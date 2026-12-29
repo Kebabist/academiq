@@ -710,7 +710,7 @@ class ConnectorAndReconciliationTests(BaseCase):
             conn.execute("INSERT INTO discovery_sources(id, organization, website, source_type, supported_entities, coverage, "
                          "official, connector, config_json, enabled, schedule_days, created_at, updated_at) "
                          "VALUES ('all_bad','T','https://x.example/','official_university','[]','t',1,'official_page',?,1,7,'x','x')",
-                         (json.dumps({"urls": ["https://down.example.edu/"]}),))
+                         (json.dumps({"urls": ["https://down.example.edu/"], "respect_robots": False}),))
             conn.commit()
         finally:
             conn.close()
@@ -1457,6 +1457,7 @@ class SecondPassRegressionTests(BaseCase):
         conn_obj = OfficialPageConnector("official", {
             "urls": ["https://first.example/page", "https://second.example/page"],
             "entity_types": ["programme"],
+            "respect_robots": False,
         })
         out = conn_obj.fetch(ConnectorContext(limit=1, http_get=fh, access_date="2026-12-24"))
         self.assertEqual(len(calls), 2)

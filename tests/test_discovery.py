@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from academiq import migrations, schema
 from academiq.discovery import normalize as N, service, store
@@ -195,7 +196,10 @@ class DiscoveryTests(unittest.TestCase):
         cfg = {"urls": [src], "entity_types": ["programme", "scholarship", "internship"]}
         conn.execute("INSERT INTO discovery_sources(id, organization, website, source_type, supported_entities, coverage, official, connector, config_json, enabled, schedule_days, created_at, updated_at) VALUES ('test_official','Test MIT','https://www.csail.mit.edu/','official_university','[]','test',1,'official_page',?,1,7,'x','x')", (json.dumps(cfg),))
         conn.commit(); conn.close()
-        r = self._run("test_official")
+        with mock.patch("academiq.discovery.service.discovery_settings", return_value={
+            "topics": [], "tracks": ("masters", "phd"), "target_countries": [], "contact_email": "", "citizenship": "Iran",
+        }):
+            r = self._run("test_official")
         self.assertEqual(r["status"], "completed", r)
         self.assertEqual(r["stats"]["documents"], 1)
         self.assertEqual(r["stats"]["changed_documents"], 1)
@@ -256,8 +260,17 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(dls[0]["date"], "2027-01-15"); self.assertEqual(dls[0]["time"], "23:59"); self.assertEqual(dls[0]["timezone"], "CET")
         self.assertEqual(dls[1]["date"], "2027-02-01"); self.assertIsNone(dls[1]["timezone"])
         self.assertFalse(any(d["date"].startswith("2027-03") for d in dls))
-        sc2 = N.score_relevance("scholarship", "Iranian nationals are not eligible. Full tuition and stipend. Master's programme.")
+        sc2 = N.score_relevance(
+            "scholarship",
+            "Iranian nationals are not eligible. Full tuition and stipend. Master's programme.",
+            citizenship="Iran",
+        )
         self.assertTrue(sc2["mandatory_restriction"])
+        sc_neutral = N.score_relevance(
+            "scholarship",
+            "Iranian nationals are not eligible. Full tuition and stipend. Master's programme.",
+        )
+        self.assertFalse(sc_neutral["mandatory_restriction"])
         self.assertIsNotNone(sc2["dimensions"]["research_area_relevance"]["score"]) if False else None
         sc3 = N.score_relevance("professor", "Machine learning, computer vision and medical imaging research.")
         self.assertIn("Machine Learning", sc3["research_tags"]["primary"])

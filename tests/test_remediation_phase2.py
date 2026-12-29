@@ -269,7 +269,7 @@ class CriticalRemediationTests(unittest.TestCase):
         conn.execute(
             "INSERT OR REPLACE INTO discovery_sources (id, organization, connector, enabled, config_json) "
             "VALUES ('manual','Manual Test','official_page',1,?)",
-            (json.dumps({"urls": ["https://uni.example/programmes"]}),),
+            (json.dumps({"urls": ["https://uni.example/programmes"], "respect_robots": False}),),
         )
         conn.commit()
         conn.close()
@@ -499,6 +499,7 @@ class CriticalRemediationTests(unittest.TestCase):
             "scholarship",
             "Unpaid fellowship; travel reimbursement and EUR 1,200 per month stipend. Iranian nationals are not eligible. Deadline 2027-03-15.",
             {"degree_track": "phd"},
+            citizenship="Iran",
         )
         cand = {
             "source_id": "manual", "entity_type": "scholarship", "external_id": "unp-1",

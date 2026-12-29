@@ -9,10 +9,12 @@ import json
 import math
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import urllib.robotparser
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -74,7 +76,65 @@ def _validate_resolved_ips(host: str, port: int, url: str) -> None:
             raise HttpError(0, url, "local/private hosts are not allowed")
 
 
-def validate_fetch_url(url: str) -> None:
+def normalize_host_allowlist(raw: Any) -> tuple[str, ...]:
+    """Normalize allowed hostnames into lowercase host tuples, rejecting wildcards and private/local literals."""
+    if not raw:
+        return ()
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.replace("\n", ",").split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(part or "").strip() for part in raw]
+    else:
+        return ()
+    out: list[str] = []
+    for item in items:
+        if not item:
+            continue
+        candidate = item
+        if "://" in candidate:
+            try:
+                sp = urllib.parse.urlsplit(candidate)
+                if sp.scheme.lower() not in ("http", "https") or not sp.hostname:
+                    raise HttpError(0, item, "invalid allowed host")
+                host = sp.hostname
+            except ValueError as exc:
+                raise HttpError(0, item, "invalid allowed host") from exc
+        else:
+            candidate = candidate.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+            if "@" in candidate or "*" in candidate:
+                raise HttpError(0, item, "wildcards and credentials are not allowed in host allowlist")
+            host = candidate.split(":", 1)[0] if not candidate.startswith("[") else candidate.strip("[]")
+        host = host.strip().lower().rstrip(".")
+        if not host or "*" in host or any(ch.isspace() for ch in host):
+            raise HttpError(0, item, "invalid allowed host")
+        if host in _BLOCKED_HOSTS or _has_noncanonical_numeric_host(host):
+            raise HttpError(0, item, "local/private hosts are not allowed in allowlist")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and _ip_is_blocked(ip):
+            raise HttpError(0, item, "local/private hosts are not allowed in allowlist")
+        if host not in out:
+            out.append(host)
+    return tuple(out)
+
+
+def host_matches_allowlist(host: str, allowed_hosts: tuple[str, ...] | list[str] | None) -> bool:
+    if not allowed_hosts:
+        return True
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    for entry in allowed_hosts:
+        e = (entry or "").strip().lower().rstrip(".")
+        if e and (h == e or h.endswith("." + e)):
+            return True
+    return False
+
+
+def validate_fetch_url(url: str, *, allowed_hosts: tuple[str, ...] | list[str] | None = None,
+                       resolve_dns: bool = True) -> None:
     """Allow only http(s) URLs to public hosts; block credentials, localhost, private IPs and DNS to private IPs."""
     try:
         parsed = urllib.parse.urlsplit(url)
@@ -87,6 +147,8 @@ def validate_fetch_url(url: str) -> None:
     host = parsed.hostname.lower().rstrip(".")
     if host in _BLOCKED_HOSTS or _has_noncanonical_numeric_host(host):
         raise HttpError(0, url, "local/private hosts are not allowed")
+    if allowed_hosts and not host_matches_allowlist(host, allowed_hosts):
+        raise HttpError(0, url, f"host '{host}' is outside allowed_hosts")
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -103,7 +165,8 @@ def validate_fetch_url(url: str) -> None:
         port = 443 if parsed.scheme.lower() == "https" else 80
     # Resolve hostnames and reject any destination in loopback/private/link-local/reserved space.
     # Unresolvable hosts are left for the connection attempt to fail safely.
-    _validate_resolved_ips(host, port, url)
+    if resolve_dns:
+        _validate_resolved_ips(host, port, url)
 
 
 def _pick_public_ip(host: str, port: int) -> str:
@@ -145,8 +208,12 @@ _CROSS_ORIGIN_STRIP_HEADERS = {"x-api-key", "authorization", "cookie", "proxy-au
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed_hosts: tuple[str, ...] | None = None):
+        super().__init__()
+        self.allowed_hosts = allowed_hosts
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        validate_fetch_url(newurl)
+        validate_fetch_url(newurl, allowed_hosts=self.allowed_hosts)
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None:
             old_p = urllib.parse.urlsplit(req.full_url)
@@ -165,6 +232,88 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 # same process (dashboard, CLI, tests) keeps the default urllib behaviour.
 _OPENER = urllib.request.build_opener(
     _SafeRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler())
+
+_ROBOTS_CACHE: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None, str]] = {}
+_ROBOTS_LOCK = threading.Lock()
+_ROBOTS_TTL_SECONDS = 3600.0
+_ROBOTS_MAX_ENTRIES = 256
+
+
+def clear_robots_cache() -> None:
+    with _ROBOTS_LOCK:
+        _ROBOTS_CACHE.clear()
+
+
+def check_robots_allowed(
+    url: str,
+    *,
+    user_agent: str = USER_AGENT,
+    http_get=None,
+    allowed_hosts: tuple[str, ...] | None = None,
+    timeout: float = 8.0,
+) -> tuple[bool, str]:
+    """Check origin robots.txt through the SSRF-safe fetcher.
+
+    Returns (allowed, reason). Missing robots.txt (404/410) is treated as allowed.
+    Explicit disallow, 401/403/429, or fetch failures fail closed so blocked sites
+    are never bypassed or misreported as permitted.
+    """
+    validate_fetch_url(url, allowed_hosts=allowed_hosts, resolve_dns=http_get is None)
+    parsed = urllib.parse.urlsplit(url)
+    origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    robots_url = f"{origin}/robots.txt"
+    now_mono = time.monotonic()
+    # Skip cache when tests inject a custom http_get stub.
+    if http_get is None:
+        with _ROBOTS_LOCK:
+            cached = _ROBOTS_CACHE.get(origin)
+            if cached is not None and (now_mono - cached[0]) < _ROBOTS_TTL_SECONDS:
+                rp, status_note = cached[1], cached[2]
+                if rp is None:
+                    return (status_note.startswith("allowed:"), status_note)
+                ok = rp.can_fetch(user_agent, url)
+                return (ok, "allowed by robots.txt" if ok else f"disallowed by robots.txt for {user_agent}")
+    rp: urllib.robotparser.RobotFileParser | None = None
+    note = ""
+    try:
+        if http_get is not None:
+            resp = http_get(url=robots_url, headers={"Accept": "text/plain"}, timeout=timeout, retries=0, max_bytes=200_000)
+        else:
+            resp = http_fetch(
+                robots_url,
+                headers={"Accept": "text/plain"},
+                timeout=timeout,
+                retries=0,
+                max_bytes=200_000,
+                allowed_hosts=allowed_hosts,
+            )
+        status = int(getattr(resp, "status", 200))
+        if status in (404, 410):
+            note = f"allowed: robots.txt returned HTTP {status}"
+        elif status >= 400:
+            note = f"blocked: robots.txt returned HTTP {status}"
+        else:
+            text = getattr(resp, "text", "") or ""
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(text.splitlines())
+            note = "parsed"
+    except HttpError as exc:
+        if exc.status in (404, 410):
+            note = f"allowed: robots.txt returned HTTP {exc.status}"
+        else:
+            note = f"blocked: robots.txt check failed (HTTP {exc.status})"
+    except Exception as exc:
+        note = f"blocked: robots.txt fetch failed ({type(exc).__name__}: {exc})"
+    if http_get is None:
+        with _ROBOTS_LOCK:
+            if len(_ROBOTS_CACHE) >= _ROBOTS_MAX_ENTRIES:
+                oldest = min(_ROBOTS_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _ROBOTS_CACHE.pop(oldest, None)
+            _ROBOTS_CACHE[origin] = (now_mono, rp, note)
+    if rp is None:
+        return (note.startswith("allowed:"), note)
+    ok = rp.can_fetch(user_agent, url)
+    return (ok, "allowed by robots.txt" if ok else f"disallowed by robots.txt for {user_agent}")
 
 
 class HttpError(RuntimeError):
@@ -236,6 +385,7 @@ def http_fetch(
     etag: str | None = None,
     last_modified: str | None = None,
     max_bytes: int = 3_000_000,
+    allowed_hosts: tuple[str, ...] | list[str] | None = None,
 ) -> HttpResponse:
     """GET a URL with retries, backoff, size cap and conditional-request headers."""
     if params:
@@ -243,7 +393,11 @@ def http_fetch(
         extra = urllib.parse.urlencode(params)
         merged_q = f"{sp.query}&{extra}" if sp.query else extra
         url = urllib.parse.urlunsplit((sp.scheme, sp.netloc, sp.path, merged_q, sp.fragment))
-    validate_fetch_url(url)
+    host_list = normalize_host_allowlist(allowed_hosts) if allowed_hosts else None
+    validate_fetch_url(url, allowed_hosts=host_list)
+    opener = _OPENER if not host_list else urllib.request.build_opener(
+        _SafeRedirectHandler(host_list), _PinnedHTTPHandler(), _PinnedHTTPSHandler()
+    )
     req_headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/html, application/xml;q=0.9, */*;q=0.5"}
     if headers:
         req_headers.update(headers)
@@ -256,7 +410,7 @@ def http_fetch(
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, headers=req_headers, method="GET")
         try:
-            with _OPENER.open(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=timeout) as resp:
                 raw = resp.read(max_bytes + 1)
                 if len(raw) > max_bytes:
                     raise HttpError(413, url, "response exceeds size limit")
@@ -264,7 +418,7 @@ def http_fetch(
                 if enc in ("gzip", "x-gzip"):
                     raw = _decompress_gzip_bounded(raw, max_bytes, url)
                 final_url = resp.geturl()
-                validate_fetch_url(final_url)
+                validate_fetch_url(final_url, allowed_hosts=host_list)
                 hdrs = {k.lower(): v for k, v in resp.headers.items()}
                 return HttpResponse(resp.status, final_url, hdrs, raw)
         except urllib.error.HTTPError as exc:
