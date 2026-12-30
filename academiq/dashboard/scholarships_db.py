@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-
+import math
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from typing import Any
@@ -381,9 +382,12 @@ def _clean_funding_data(data: dict[str, Any]) -> dict[str, Any]:
         raw = _s(data.get("amount_value"))
         if raw:
             try:
-                out["amount_value"] = float(raw.replace(",", ""))
+                val = float(raw.replace(",", ""))
             except ValueError:
                 raise ValidationError("Amount value must be a number.") from None
+            if not math.isfinite(val) or val < 0:
+                raise ValidationError("Amount value must be a finite non-negative number.")
+            out["amount_value"] = val
         else:
             out["amount_value"] = None
     if "guaranteed" in data:
@@ -432,7 +436,14 @@ def _clean_internship_data(data: dict[str, Any], *,
                 "To mark a record Verified, record its official source URL first.")
     if "amount_value" in out:
         raw = out["amount_value"]
-        out["amount_value"] = raw
+        if raw:
+            try:
+                val = float(raw.replace(",", ""))
+            except ValueError:
+                raise ValidationError("Amount value must be a number.") from None
+            if not math.isfinite(val) or val < 0:
+                raise ValidationError("Amount value must be a finite non-negative number.")
+            out["amount_value"] = str(val)
     return out
 
 
@@ -718,9 +729,36 @@ def set_archived(scholarship_id: str, archived: bool = True) -> bool:
     return True
 
 
+def _is_synthetic_scholarship_program(row: sqlite3.Row | dict[str, Any]) -> bool:
+    pid = str(row["id"] or "")
+    track = str(row["track"] or "")
+    notes = str(row["notes"] or "")
+    return track == "scholarship" and (
+        pid.startswith(("prog-", "disc-prog-"))
+        or notes.startswith("Linked scholarship record ")
+        or notes.startswith("Placeholder created when promoting discovery scholarship ")
+    )
+
+
 def _ensure_program(conn, sch: dict[str, Any]) -> str:
-    """Keep a linked university_programs row for the existing /deadlines page."""
+    """Keep a synthetic linked university_programs row for /deadlines without overwriting real programs."""
     pid = sch.get("university_program_id") or f"prog-{str(sch['id']).lower()}"
+    existing = conn.execute(
+        "SELECT id, track, notes FROM university_programs WHERE id = ?", (pid,)
+    ).fetchone()
+    if existing is not None:
+        if _is_synthetic_scholarship_program(existing):
+            now = _now()
+            conn.execute(
+                """UPDATE university_programs SET updated_at = ?, university = ?, location_country = ?,
+                          department_url = ?, program_name = ?, funding_info = ?, funding_confidence = ?
+                   WHERE id = ?""",
+                (now, sch.get("university") or "", sch.get("country") or "",
+                 sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
+                 sch.get("funding_summary") or "", sch.get("verification_status") or "", pid),
+            )
+        conn.execute("UPDATE scholarships SET university_program_id = ? WHERE id = ?", (pid, sch["id"]))
+        return pid
     now = _now()
     conn.execute(
         """INSERT OR IGNORE INTO university_programs
@@ -731,14 +769,6 @@ def _ensure_program(conn, sch: dict[str, Any]) -> str:
          sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
          sch.get("funding_summary") or "", sch.get("verification_status") or "",
          f"Linked scholarship record {sch['id']}"),
-    )
-    conn.execute(
-        """UPDATE university_programs SET updated_at = ?, university = ?, location_country = ?,
-                  department_url = ?, program_name = ?, funding_info = ?, funding_confidence = ?
-           WHERE id = ?""",
-        (now, sch.get("university") or "", sch.get("country") or "",
-         sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
-         sch.get("funding_summary") or "", sch.get("verification_status") or "", pid),
     )
     conn.execute("UPDATE scholarships SET university_program_id = ? WHERE id = ?", (pid, sch["id"]))
     return pid
@@ -757,13 +787,16 @@ def add_funding(scholarship_id: str, data: dict[str, Any]) -> int:
         if not t.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
             raise ValidationError("Scholarship not found.")
         fields = ["scholarship_id", "created_at", "updated_at", "source_field"]
-        values = [scholarship_id, now, now, "manual"]
+        values = [scholarship_id, now, now, f"manual:{uuid.uuid4().hex[:12]}"]
         for key in FUNDING_FIELDS:
             fields.append(key)
             values.append(clean.get(key, None) if key in ("amount_value",) else clean.get(key, ""))
-        cur = t.execute(
-            f"INSERT INTO scholarship_funding ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
-            values)
+        try:
+            cur = t.execute(
+                f"INSERT INTO scholarship_funding ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                values)
+        except sqlite3.IntegrityError:
+            raise ValidationError("A funding component with those details already exists.") from None
         new_id = cur.lastrowid
         t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",
                   (now, scholarship_id))

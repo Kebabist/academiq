@@ -950,13 +950,24 @@ def get_all_deadlines(
     favorites_only: bool = False,
     limit: int = 200,
     offset: int = 0,
+    include_hidden: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Get all program deadlines with optional filters.
-    
-    Returns (rows, total_count) with joined university program info.
+    """Get all program and scholarship deadlines with optional filters.
+
+    Returns (rows, total_count) with left-joined university program and scholarship info.
     """
     where_clauses = []
-    params = []
+    params: list[Any] = []
+    uni_expr = "COALESCE(NULLIF(up.university, ''), s.university, '')"
+    track_expr = "COALESCE(NULLIF(up.track, ''), CASE WHEN pd.scholarship_id IS NOT NULL THEN 'scholarship' ELSE '' END)"
+    country_expr = "COALESCE(NULLIF(up.location_country, ''), s.country, '')"
+    prog_expr = "COALESCE(NULLIF(up.program_name, ''), NULLIF(s.programme, ''), s.name, '')"
+
+    hidden = [] if include_hidden or get_show_hidden() else get_hidden_countries()
+    if hidden:
+        ph = ",".join("?" for _ in hidden)
+        where_clauses.append(f"({country_expr} = '' OR LOWER({country_expr}) NOT IN ({ph}))")
+        params.extend(h.lower() for h in hidden)
 
     if favorites_only:
         favs = set(get_favorite_universities())
@@ -964,29 +975,31 @@ def get_all_deadlines(
         if favs:
             with connect() as conn:
                 names = [r[0] for r in conn.execute(
-                    "SELECT DISTINCT university FROM university_programs")]
+                    "SELECT DISTINCT university FROM university_programs WHERE university IS NOT NULL "
+                    "UNION SELECT DISTINCT university FROM scholarships WHERE university IS NOT NULL"
+                )]
             raw = [n for n in names if _normalize_university(n) in favs]
         ph = ",".join("?" for _ in raw) or "''"
-        where_clauses.append(f"up.university IN ({ph})")
+        where_clauses.append(f"{uni_expr} IN ({ph})")
         params.extend(raw)
 
     if upcoming_only:
         where_clauses.append("pd.deadline_date >= date('now') AND pd.deadline_date IS NOT NULL")
-    
+
     if search:
         pat = f"%{_escape_like(search)}%"
         where_clauses.append(
-            "(up.university LIKE ? ESCAPE '\\' OR up.program_name LIKE ? ESCAPE '\\' "
+            f"({uni_expr} LIKE ? ESCAPE '\\' OR {prog_expr} LIKE ? ESCAPE '\\' "
             "OR pd.cycle_label LIKE ? ESCAPE '\\' OR pd.scholarship_id LIKE ? ESCAPE '\\')"
         )
         params.extend([pat, pat, pat, pat])
 
     if filter_university:
-        where_clauses.append("up.university = ?")
+        where_clauses.append(f"{uni_expr} = ?")
         params.append(filter_university)
 
     if filter_track:
-        where_clauses.append("up.track = ?")
+        where_clauses.append(f"{track_expr} = ?")
         params.append(filter_track)
 
     if filter_deadline_type:
@@ -1002,18 +1015,20 @@ def get_all_deadlines(
     with connect() as conn:
         # Total count
         total = conn.execute(
-            f"""SELECT COUNT(*) 
+            f"""SELECT COUNT(*)
                 FROM program_deadlines pd
-                JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN scholarships s ON s.id = pd.scholarship_id
                 {where_sql}""",
             params,
         ).fetchone()[0]
 
         # Rows
         sql = f"""
-            SELECT 
+            SELECT
                 pd.id,
                 pd.university_program_id,
+                pd.scholarship_id,
                 pd.deadline_type,
                 pd.deadline_date,
                 pd.deadline_date_confidence,
@@ -1023,13 +1038,14 @@ def get_all_deadlines(
                 pd.calendar_event_created,
                 pd.calendar_event_id,
                 pd.reminder_event_id,
-                up.university,
-                up.track,
-                up.funding_confidence,
-                up.program_name,
-                up.location_country
+                {uni_expr} AS university,
+                {track_expr} AS track,
+                COALESCE(up.funding_confidence, s.verification_status) AS funding_confidence,
+                {prog_expr} AS program_name,
+                {country_expr} AS location_country
             FROM program_deadlines pd
-            JOIN university_programs up ON up.id = pd.university_program_id
+            LEFT JOIN university_programs up ON up.id = pd.university_program_id
+            LEFT JOIN scholarships s ON s.id = pd.scholarship_id
             {where_sql}
             ORDER BY pd.deadline_date ASC NULLS LAST, pd.deadline_time ASC NULLS LAST, pd.id ASC
             LIMIT ? OFFSET ?
@@ -1049,20 +1065,26 @@ def get_deadline_filter_options() -> dict[str, list[str]]:
     """Get distinct values for deadline filters."""
     with connect() as conn:
         options = {}
-        
+
         rows = conn.execute("""
-            SELECT DISTINCT up.university 
-            FROM university_programs up 
-            JOIN program_deadlines pd ON pd.university_program_id = up.id
-            ORDER BY up.university
+            SELECT DISTINCT COALESCE(NULLIF(up.university, ''), s.university) AS university
+            FROM program_deadlines pd
+            LEFT JOIN university_programs up ON up.id = pd.university_program_id
+            LEFT JOIN scholarships s ON s.id = pd.scholarship_id
+            WHERE COALESCE(NULLIF(up.university, ''), s.university, '') != ''
+            ORDER BY university
         """).fetchall()
         options["university"] = [r[0] for r in rows]
 
         rows = conn.execute("""
-            SELECT DISTINCT up.track 
-            FROM university_programs up 
-            WHERE up.track IS NOT NULL AND up.track != ''
-            ORDER BY up.track
+            SELECT DISTINCT track FROM (
+                SELECT up.track AS track FROM university_programs up
+                WHERE up.track IS NOT NULL AND up.track != ''
+                UNION
+                SELECT 'scholarship' AS track FROM program_deadlines pd
+                WHERE pd.scholarship_id IS NOT NULL
+            )
+            ORDER BY track
         """).fetchall()
         options["track"] = [r[0] for r in rows]
 
@@ -1505,16 +1527,27 @@ def get_global_search_results(query: str, limit: int = 20,
         results["universities"] = [dict(r) for r in rows]
         
         # Deadlines
+        dl_hide_seg = ""
+        dl_params: list[Any] = [q, q]
+        dl_hidden = [] if include_hidden or get_show_hidden() else get_hidden_countries()
+        if dl_hidden:
+            ph = ",".join("?" for _ in dl_hidden)
+            dl_hide_seg = f"AND (COALESCE(NULLIF(up.location_country, ''), s.country, '') = '' OR LOWER(COALESCE(NULLIF(up.location_country, ''), s.country, '')) NOT IN ({ph}))"
+            dl_params.extend(h.lower() for h in dl_hidden)
+        dl_params.append(limit)
         rows = conn.execute(
-            """SELECT pd.id, pd.university_program_id, pd.deadline_type, pd.deadline_date,
+            f"""SELECT pd.id, pd.university_program_id, pd.scholarship_id, pd.deadline_type, pd.deadline_date,
                       pd.deadline_date_confidence, pd.cycle_label,
-                      up.university, up.track
+                      COALESCE(NULLIF(up.university, ''), s.university, '') AS university,
+                      COALESCE(NULLIF(up.track, ''), CASE WHEN pd.scholarship_id IS NOT NULL THEN 'scholarship' ELSE '' END) AS track
                FROM program_deadlines pd
-               JOIN university_programs up ON up.id = pd.university_program_id
-               WHERE up.university LIKE ? ESCAPE '\\' OR pd.cycle_label LIKE ? ESCAPE '\\'
+               LEFT JOIN university_programs up ON up.id = pd.university_program_id
+               LEFT JOIN scholarships s ON s.id = pd.scholarship_id
+               WHERE (COALESCE(NULLIF(up.university, ''), s.university, '') LIKE ? ESCAPE '\\' OR pd.cycle_label LIKE ? ESCAPE '\\')
+                 {dl_hide_seg}
                ORDER BY pd.deadline_date ASC NULLS LAST, pd.id ASC
                LIMIT ?""",
-            (q, q, limit),
+            dl_params,
         ).fetchall()
         results["deadlines"] = [dict(r) for r in rows]
         
@@ -1695,17 +1728,18 @@ def get_tier_board(include_hidden: bool = False) -> dict[str, list[dict[str, Any
                GROUP BY up.university"""
         ).fetchall()
 
+        close_ph = ",".join("?" for _ in APPLICATION_CLOSE_TYPES)
         dl_rows = conn.execute(
             f"""SELECT up.university AS ukey, MIN(pd.deadline_date) AS next_date,
                        pd.deadline_type, up.track
                 FROM program_deadlines pd
                 JOIN university_programs up ON up.id = pd.university_program_id
                 WHERE pd.deadline_date IS NOT NULL AND pd.deadline_date >= date('now')
-                  AND pd.deadline_type IN ('application_close', 'application')
+                  AND pd.deadline_type IN ({close_ph})
                   {('AND ' + hide_cond.replace('location_country', 'up.location_country')) if hide_cond else ''}
                 GROUP BY ukey, pd.deadline_type, up.track
                 ORDER BY next_date ASC""",
-            hide_params,
+            (*APPLICATION_CLOSE_TYPES, *hide_params),
         ).fetchall()
 
     profs = {r["nname"]: dict(r) for r in prof_rows}
@@ -1760,23 +1794,33 @@ def _prof_stats_by_university(include_hidden: bool = False) -> list[dict[str, An
 def update_position_application_status(
     position_id: str,
     application_status: str,
-    application_notes: str = "",
+    application_notes: str | None = None,
 ) -> bool:
     """Update the application status (and optionally notes) for a position.
 
+    When application_notes is None, existing notes are preserved.
     Returns True if the row was updated.
     """
     if application_status not in APPLICATION_STATUS_TAXONOMY:
         return False
     with connect() as conn:
-        cursor = conn.execute(
-            """UPDATE positions
-               SET application_status = ?,
-                   application_notes = ?,
-                   updated_at = datetime('now')
-               WHERE id = ?""",
-            (application_status, application_notes, position_id),
-        )
+        if application_notes is None:
+            cursor = conn.execute(
+                """UPDATE positions
+                   SET application_status = ?,
+                       updated_at = datetime('now')
+                   WHERE id = ?""",
+                (application_status, position_id),
+            )
+        else:
+            cursor = conn.execute(
+                """UPDATE positions
+                   SET application_status = ?,
+                       application_notes = ?,
+                       updated_at = datetime('now')
+                   WHERE id = ?""",
+                (application_status, application_notes, position_id),
+            )
         conn.commit()
         return cursor.rowcount > 0
 

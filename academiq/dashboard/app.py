@@ -920,6 +920,7 @@ def deadlines_page(request: Request):
         upcoming_only=qp.get("upcoming", "1") == "1",
         favorites_only=qp.get("favorites", "") == "1",
         limit=700,
+        include_hidden=_include_hidden(request),
     )
     options = db.retry_once_on_lock(db.get_deadline_filter_options)
     return templates.TemplateResponse(request, "deadlines.html",
@@ -961,6 +962,8 @@ def positions_page(request: Request):
 @app.post("/position/{position_id}/application-status")
 def position_application_status(request: Request, position_id: str,
                                 application_status: str = Form(...)):
+    if application_status not in APPLICATION_STATUS_TAXONOMY:
+        raise HTTPException(status_code=400, detail="Invalid application status")
     if not db.update_position_application_status(position_id, application_status):
         raise HTTPException(status_code=404, detail="Position not found")
     row = db.get_position_by_id(position_id)

@@ -118,3 +118,213 @@ class StageA1SecurityValidationTests(_TempDbCase):
         self.assertIn("frame-ancestors 'none'", csp)
         self.assertIn("default-src 'self'", csp)
         self.assertIn("form-action 'self'", csp)
+
+
+class StageA2DataIntegrityAndMigrationsTests(_TempDbCase):
+    def test_p1_04_position_status_preserves_notes_and_validates_status(self) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO positions(id, title, institution, track, status, application_status, application_notes) "
+                "VALUES ('POS-A2-1', 'ML PhD', 'Test Uni', 'phd', 'open', 'not_applied', 'Keep this note')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        c = TestClient(appmod.app, client=("127.0.0.1", 50030), base_url="http://127.0.0.1:8000",
+                       headers={"Origin": "http://127.0.0.1:8000"})
+        r_bad = c.post("/position/POS-A2-1/application-status", data={"application_status": "not_a_status"})
+        self.assertEqual(r_bad.status_code, 400)
+        r_ok = c.post("/position/POS-A2-1/application-status", data={"application_status": "applied"})
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertIn("Keep this note", r_ok.text)
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            st, notes = conn.execute(
+                "SELECT application_status, application_notes FROM positions WHERE id='POS-A2-1'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(st, "applied")
+        self.assertEqual(notes, "Keep this note")
+
+    def test_p1_07_real_university_program_not_overwritten_by_scholarship_edit(self) -> None:
+        from academiq.dashboard import scholarships_db as sdb
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO university_programs(id, university, location_country, department_url, track, program_name, funding_info, funding_confidence) "
+                "VALUES ('real-msc-cs', 'Real Uni', 'Germany', 'https://real.example/msc', 'masters', 'MSc CS', 'Real funding', 'confirmed')"
+            )
+            conn.execute(
+                "INSERT INTO scholarships(id, name, university, country, university_program_id, verification_status, application_status, funding_level, funding_category, eligibility_status, degree_level) "
+                "VALUES ('DISC-REAL1', 'Disc Schol', 'Real Uni', 'Germany', 'real-msc-cs', 'unverified', 'open', 'unknown', 'discovery', 'unknown', 'master')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        sdb.update_scholarship("DISC-REAL1", {
+            "funding_summary": "Scholarship overwrite attempt",
+            "official_url": "https://other.example/schol",
+        })
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            row = conn.execute(
+                "SELECT department_url, program_name, funding_info, funding_confidence FROM university_programs WHERE id='real-msc-cs'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(row, ("https://real.example/msc", "MSc CS", "Real funding", "confirmed"))
+
+        # Synthetic container row still syncs
+        sid = sdb.create_scholarship({"name": "Synth Schol", "university": "Synth U", "country": "NL"})
+        sdb.update_scholarship(sid, {"funding_summary": "Updated summary"})
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            info = conn.execute(
+                "SELECT funding_info FROM university_programs WHERE id=?", (f"prog-{sid.lower()}",)
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(info, "Updated summary")
+
+    def test_p1_08_deadline_survives_program_delete_and_migrates_from_v1(self) -> None:
+        from academiq.dashboard import db, scholarships_db as sdb
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute(
+                "INSERT INTO university_programs(id, university, location_country, track, program_name) "
+                "VALUES ('up-del-1', 'Delete Uni', 'Austria', 'masters', 'MSc AI')"
+            )
+            conn.execute(
+                "INSERT INTO scholarships(id, name, university, country, university_program_id, verification_status, application_status, funding_level, funding_category, eligibility_status, degree_level) "
+                "VALUES ('SCH-DEL-1', 'Survivor Schol', 'Delete Uni', 'Austria', 'up-del-1', 'unverified', 'open', 'full', 'government', 'likely', 'master')"
+            )
+            conn.execute(
+                "INSERT INTO program_deadlines(university_program_id, scholarship_id, deadline_type, deadline_date, deadline_date_confidence) "
+                "VALUES ('up-del-1', 'SCH-DEL-1', 'Scholarship application', '2027-06-15', 'confirmed')"
+            )
+            conn.commit()
+            conn.execute("DELETE FROM university_programs WHERE id='up-del-1'")
+            conn.commit()
+            row = conn.execute(
+                "SELECT university_program_id, scholarship_id, deadline_date FROM program_deadlines WHERE scholarship_id='SCH-DEL-1'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(row, (None, "SCH-DEL-1", "2027-06-15"))
+        rows, total = db.get_all_deadlines(upcoming_only=False)
+        self.assertTrue(any(r.get("scholarship_id") == "SCH-DEL-1" and r.get("university") == "Delete Uni" for r in rows))
+        self.assertGreaterEqual(total, 1)
+        self.assertEqual(len(sdb.get_scholarship("SCH-DEL-1")["deadlines"]), 1)
+
+        # Verify v1 (NOT NULL + CASCADE) migrates to v2 (nullable + SET NULL)
+        legacy = self.dir / "legacy_v1_fk.sqlite"
+        lconn = sqlite3.connect(str(legacy))
+        try:
+            schema.create_all(lconn)
+            migrations.run_migrations(lconn)
+            lconn.execute("DROP TABLE program_deadlines")
+            lconn.execute(
+                """CREATE TABLE program_deadlines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    university_program_id TEXT NOT NULL REFERENCES university_programs(id) ON DELETE CASCADE,
+                    deadline_type TEXT, deadline_date TEXT, deadline_date_confidence TEXT,
+                    cycle_label TEXT, description TEXT, source_url TEXT,
+                    calendar_event_created INTEGER DEFAULT 0, calendar_event_id TEXT, reminder_event_id TEXT,
+                    deadline_time TEXT, deadline_timezone TEXT,
+                    scholarship_id TEXT REFERENCES scholarships(id) ON DELETE CASCADE
+                )"""
+            )
+            lconn.execute("UPDATE schema_migrations SET version=1 WHERE name='p0-foreign-keys'")
+            lconn.commit()
+            applied = migrations.run_migrations(lconn)
+            self.assertIn("p0-foreign-keys", applied)
+            fks = lconn.execute("PRAGMA foreign_key_list(program_deadlines)").fetchall()
+            up_fk = next(f for f in fks if f[3] == "university_program_id")
+            self.assertEqual(up_fk[6], "SET NULL")
+            notnull = next(r[3] for r in lconn.execute("PRAGMA table_info(program_deadlines)").fetchall() if r[1] == "university_program_id")
+            self.assertEqual(notnull, 0)
+        finally:
+            lconn.close()
+
+    def test_p1_09_multiple_manual_funding_components_and_bounds(self) -> None:
+        from academiq.dashboard import scholarships_db as sdb
+        sid = sdb.create_scholarship({"name": "Two Stipends"})
+        f1 = sdb.add_funding(sid, {"component_type": "stipend", "description": "Living", "amount_value": "1000", "currency": "EUR", "frequency": "monthly"})
+        f2 = sdb.add_funding(sid, {"component_type": "stipend", "description": "Housing", "amount_value": "400", "currency": "EUR", "frequency": "monthly"})
+        self.assertNotEqual(f1, f2)
+        for bad_amt in ("-50", "inf", "nan"):
+            with self.assertRaises(sdb.ValidationError):
+                sdb.add_funding(sid, {"component_type": "stipend", "description": "Bad", "amount_value": bad_amt})
+
+    def test_p2_14_triggers_reject_null_required_enums(self) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO discovery_runs(source_id, status) VALUES ('ror', NULL)")
+            conn.rollback()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO discovery_candidates(source_id, entity_type, external_id, name, review_status) "
+                    "VALUES ('ror', 'university', 'n1', 'NullStatus', NULL)"
+                )
+            conn.rollback()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO discovery_candidates(source_id, entity_type, external_id, name, match_confidence) "
+                    "VALUES ('ror', 'university', 'n2', 'NullConf', NULL)"
+                )
+            conn.rollback()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO discovery_candidates(source_id, entity_type, external_id, name, degree_track) "
+                    "VALUES ('ror', 'university', 'n3', 'NullTrack', NULL)"
+                )
+            conn.rollback()
+        finally:
+            conn.close()
+
+    def test_p2_15_import_preserves_terminal_doc_status_and_internship_fields(self) -> None:
+        from academiq import scholarships_import as simp
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute(
+                "INSERT INTO scholarships(id, name, verification_status, application_status, funding_level, funding_category, eligibility_status, degree_level, manually_edited) "
+                "VALUES ('IMP-1', 'Imp Schol', 'verified', 'open', 'full', 'government', 'likely', 'master', 0)"
+            )
+            conn.execute(
+                "INSERT INTO scholarship_documents(scholarship_id, name, completed, submission_status, sort_order, created_at, updated_at) "
+                "VALUES ('IMP-1', 'Motivation letter', 1, 'submitted', 1, '2026-01-01', '2026-01-01')"
+            )
+            conn.execute(
+                "INSERT INTO internships(id, organization, position, country, mode, paid, pay_text, status, verification_status, manually_edited) "
+                "VALUES ('INT-IMP-1', 'Lab A', 'ML Intern', 'Germany', 'hybrid', 'paid', 'EUR 1500/month', 'open', 'source_checked', 0)"
+            )
+            conn.commit()
+            imp = simp.Importer(self.db_path, self.dir, self.dir / "reports")
+            imp._add_document_if_missing(conn, "IMP-1", "Motivation letter", completed=False, update_existing=True, manual_edit=False)
+            sub = conn.execute(
+                "SELECT submission_status, completed FROM scholarship_documents WHERE scholarship_id='IMP-1'"
+            ).fetchone()
+            self.assertEqual((sub["submission_status"], sub["completed"]), ("submitted", 0))
+
+            imp._upsert_internship(conn, {
+                "id": "INT-IMP-1", "organization": "Lab A", "position": "ML Intern Updated",
+                "country": "", "mode": "hybrid", "paid": "paid", "pay_text": "",
+                "status": "open", "verification_status": "source_checked",
+            })
+            row = conn.execute(
+                "SELECT position, country, pay_text FROM internships WHERE id='INT-IMP-1'"
+            ).fetchone()
+            self.assertEqual((row["position"], row["country"], row["pay_text"]), ("ML Intern Updated", "Germany", "EUR 1500/month"))
+            hist_n = conn.execute(
+                "SELECT COUNT(*) FROM funding_history WHERE entity_type='internship' AND entity_id='INT-IMP-1'"
+            ).fetchone()[0]
+            self.assertGreaterEqual(hist_n, 1)
+        finally:
+            conn.close()

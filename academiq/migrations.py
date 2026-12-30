@@ -566,11 +566,15 @@ def _foreign_keys_schema(conn: sqlite3.Connection) -> None:
         _rebuild_table(conn, "scholarships")
         rebuilt = True
     deadline_fks = (
-        ("university_program_id", "university_programs", "CASCADE"),
+        ("university_program_id", "university_programs", "SET NULL"),
         ("scholarship_id", "scholarships", "CASCADE"),
     )
-    if any(not _has_fk(conn, "program_deadlines", col, ref, action)
-           for col, ref, action in deadline_fks):
+    prog_col_notnull = any(
+        r[1] == "university_program_id" and r[3] == 1
+        for r in conn.execute("PRAGMA table_info(program_deadlines)").fetchall()
+    )
+    if prog_col_notnull or any(not _has_fk(conn, "program_deadlines", col, ref, action)
+                               for col, ref, action in deadline_fks):
         _rebuild_table(conn, "program_deadlines")
         rebuilt = True
     if rebuilt:
@@ -615,8 +619,8 @@ STEPS = [
     ("scholarships-funding-schema", _scholarships_schema, 1),
     ("academic-intelligence-discovery", _discovery_schema, 5),
     ("enable-discovery-sources", _enable_discovery_sources, 2),
-    ("discovery-and-professor-constraints", _discovery_constraints, 3),
-    ("p0-foreign-keys", _foreign_keys_schema, 1),
+    ("discovery-and-professor-constraints", _discovery_constraints, 4),
+    ("p0-foreign-keys", _foreign_keys_schema, 2),
     ("applications-scholarship-link", _applications_scholarship_link, 1),
 ]
 
