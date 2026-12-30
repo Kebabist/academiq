@@ -19,7 +19,7 @@
  {{ select("paid", "Paid or unpaid", v.get("paid", "unknown"), INTERNSHIP_PAID) }}
  {{ field("pay_text", "Pay / stipend text", v.get("pay_text", ""), placeholder="e.g. USD 1,000/month stipend") }}
  {{ field("currency", "Currency", v.get("currency", ""), placeholder="USD") }}
- {{ field("amount_value", "Amount value", v.get("amount_value") if v.get("amount_value") is not none else '', type="number", extra='step="0.01"') }}
+ {{ field("amount_value", "Amount value", v.get("amount_value") if v.get("amount_value") is not none else '', type="number", step="0.01", min="0") }}
  {{ select("frequency", "Frequency", v.get("frequency", "unknown"), SCH_FREQUENCIES) }}
  {{ field("start_date", "Start date", v.get("start_date", ""), type="date") }}
  {{ field("end_date", "End date", v.get("end_date", ""), type="date") }}

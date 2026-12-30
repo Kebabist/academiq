@@ -20,7 +20,7 @@
  <div class="text-2xl font-semibold">{{ stats.total }}</div>
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
- <div class="text-xs text-muted" title="Legacy record-level label. Claim verification is shown per claim on System Integrity and each scholarship.">Legacy verified</div>
+ <div class="text-xs text-muted" title="Legacy record-level label. Claim verification is shown per claim on each scholarship.">Legacy verified</div>
  <div class="text-2xl font-semibold pd-ok">{{ stats.verified }}</div>
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
@@ -29,7 +29,7 @@
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
  <div class="text-xs text-muted">Open / in progress</div>
- <div class="text-2xl font-semibold text-sky-500">{{ stats.open }}</div>
+ <div class="text-2xl font-semibold text-sky-700 dark:text-sky-300">{{ stats.open }}</div>
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
  <div class="text-xs text-muted">Docs done</div>
@@ -43,7 +43,7 @@
 
 <form method="get" action="/scholarships" class="bg-surface border border-line rounded-xl p-3 mb-4">
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
- <input type="search" name="search" value="{{ search }}" placeholder="Search ID, name, university, country…" aria-label="Search scholarships"
+ <input type="search" name="search" value="{{ search }}" placeholder="Search ID, name, uni, country" aria-label="Search scholarships"
  class="h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40">
  <select name="country" aria-label="Filter by country" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
  <option value="">All countries</option>
@@ -98,20 +98,19 @@
 {% if rows %}
 <p class="sm:hidden text-xs text-muted mb-1.5">Swipe the table sideways to see funding, status, deadlines and actions.</p>
 <div class="overflow-x-auto border border-line rounded-xl bg-surface" tabindex="0" role="region" aria-label="Scholarships table, scrollable">
- <table class="w-full text-sm min-w-[64rem]">
+ <table class="w-full text-sm">
  <caption class="sr-only">Scholarships and funding opportunities</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-3 py-2">ID</th>
- <th class="px-3 py-2">Scholarship</th>
- <th class="px-3 py-2">Country</th>
- <th class="px-3 py-2">Funding</th>
- <th class="px-3 py-2">Verification</th>
- <th class="px-3 py-2">Status</th>
- <th class="px-3 py-2">Next deadline</th>
- <th class="px-3 py-2">Docs</th>
- <th class="px-3 py-2">Profs</th>
- <th class="px-3 py-2 text-right">Actions</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">ID</th>
+ <th scope="col" class="px-2.5 py-2">Scholarship</th>
+ <th scope="col" class="px-2.5 py-2">Country</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Funding</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Verification</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Status</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Next deadline</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Docs / Profs</th>
+ <th scope="col" class="px-2.5 py-2 text-right whitespace-nowrap">Actions</th>
  </tr>
  </thead>
  <tbody>
@@ -143,16 +142,16 @@
  {% endif %}
  {% else %}<span class="text-muted">-</span>{% endif %}
  </td>
- <td class="px-3 py-2 whitespace-nowrap text-xs">
+ <td class="px-2.5 py-2 whitespace-nowrap text-xs">
  {% if r.docs_total %}
- <span class="tabular-nums">{{ r.docs_done }}/{{ r.docs_total }}</span>
- <div class="h-1.5 w-16 rounded-full bg-surface2 overflow-hidden mt-1">
+ <span class="tabular-nums">{{ r.docs_done }}/{{ r.docs_total }} docs</span>
+ <div class="h-1.5 w-14 rounded-full bg-surface2 overflow-hidden mt-1">
  <div class="h-full bg-accent" style="width: {{ (100 * r.docs_done / r.docs_total)|round(0, 'floor') }}%"></div>
  </div>
  {% else %}<span class="text-muted">-</span>{% endif %}
+ <div class="text-muted tabular-nums mt-0.5">{{ r.professor_count }} prof(s)</div>
  </td>
- <td class="px-3 py-2 text-xs tabular-nums">{{ r.professor_count }}</td>
- <td class="px-3 py-2 whitespace-nowrap text-right">
+ <td class="px-2.5 py-2 whitespace-nowrap text-right">
  <a href="/scholarships/{{ r.id|path_seg }}" class="text-xs text-accent hover:underline">Open</a>
  <form method="post" action="/scholarships/{{ r.id|path_seg }}/archive" class="inline">
  <input type="hidden" name="archived" value="{{ '0' if r.archived else '1' }}">

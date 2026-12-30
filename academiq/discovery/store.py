@@ -35,7 +35,7 @@ DEGREE_TRACK_LABELS = {
 
 VALID_ACTIONS = {"approve", "reject", "request_evidence", "mark_duplicate", "merge", "defer", "recheck", "edit"}
 STATUS_LABELS = {
-    "pending": "Pending review", "needs_review": "Possible match — review",
+    "pending": "Pending review", "needs_review": "Possible match (review)",
     "needs_evidence": "Needs evidence", "approved": "Approved", "rejected": "Rejected",
     "deferred": "Deferred", "duplicate": "Duplicate",
 }

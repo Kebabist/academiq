@@ -128,15 +128,16 @@
  </div>
  <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Recent collection runs table">
  <table class="w-full text-sm">
- <thead><tr><th class="px-2 py-2">Run</th><th class="px-2 py-2">Source</th><th class="px-2 py-2">Status</th><th class="px-2 py-2">Started</th><th class="px-2 py-2">Result or error</th></tr></thead>
+ <caption class="sr-only">Recent collection runs</caption>
+ <thead><tr><th scope="col" class="px-2 py-2">Run</th><th scope="col" class="px-2 py-2">Source</th><th scope="col" class="px-2 py-2">Status</th><th scope="col" class="px-2 py-2">Started</th><th scope="col" class="px-2 py-2">Result or error</th></tr></thead>
  <tbody>
  {% for r in runs %}
  <tr class="border-b border-line last:border-0">
  <td class="px-2 py-1.5 font-mono text-xs">#{{ r.id }}</td>
  <td class="px-2 py-1.5">{{ r.source_id }}</td>
- <td class="px-2 py-1.5"><span class="pd-badge {{ 'pd-danger' if r.status == 'failed' else 'pd-ok' }}">{{ r.status }}</span></td>
- <td class="px-2 py-1.5 text-xs text-muted whitespace-nowrap">{{ r.started_at }}</td>
- <td class="px-2 py-1.5 text-xs text-muted break-words">{{ r.error or (r.stats.candidates ~ ' candidates') }}</td>
+ <td class="px-2 py-1.5"><span class="pd-badge {{ 'pd-badge-danger' if r.status == 'failed' else ('pd-badge-warn' if r.status == 'completed_with_errors' else ('pd-badge-neutral' if r.status == 'running' else 'pd-badge-ok')) }}">{{ r.status }}</span></td>
+ <td class="px-2 py-1.5 text-xs text-muted whitespace-nowrap tabular-nums">{{ r.started_at|local_ts }}</td>
+ <td class="px-2 py-1.5 text-xs text-muted break-words">{{ r.error or ((r.stats.candidates or 0) ~ ' candidates') }}</td>
  </tr>
  {% endfor %}
  </tbody>

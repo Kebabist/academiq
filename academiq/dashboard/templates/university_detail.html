@@ -40,14 +40,15 @@
  {% if u.professors %}
  <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[44rem]">
+ <caption class="sr-only">Professors at {{ u.university }}</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2">Name</th>
- <th class="px-4 py-2">PhD</th>
- <th class="px-4 py-2">Score</th>
- <th class="px-4 py-2 hidden md:table-cell">Masters</th>
- <th class="px-4 py-2 hidden md:table-cell">Score</th>
- <th class="px-4 py-2">Status</th>
+ <th scope="col" class="px-4 py-2">Name</th>
+ <th scope="col" class="px-4 py-2">PhD</th>
+ <th scope="col" class="px-4 py-2">Score</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Masters</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Score</th>
+ <th scope="col" class="px-4 py-2">Status</th>
  </tr>
  </thead>
  <tbody>

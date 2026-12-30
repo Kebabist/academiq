@@ -877,32 +877,22 @@ def tiers_page(request: Request):
     return templates.TemplateResponse(request, "tiers.html", _tier_board_ctx(request))
 
 
-@app.get("/tiers-board")
-def tiers_board_fragment(request: Request):
-    """HTMX fragment: tier columns after a change."""
-    return templates.TemplateResponse(request, "_tier_columns.html", _tier_board_ctx(request))
-
-
-
-
 # --- Countries: world map + country detail ------------------------------------
 
 
 def _country_fill(contacted: int, prof_count: int, hidden: bool = False) -> str:
     """Tint for a country path. Hidden countries get red; visible ones lerp
-    surface-2 toward accent by the CONTACTED RATIO (contacted / total profs).
-    Empty string = base fill (no data or 0% contacted)."""
+    surface-2 toward the Academiq sage-teal accent by contacted ratio."""
     if hidden:
-        # muted red, flat regardless of count (dark-theme red-500 family)
+        # muted red, flat regardless of count
         return "rgb(127 45 55)"
     if prof_count <= 0:
         return ""
     t = min(1.0, contacted / prof_count) ** 0.5  # sqrt curve: small ratios still visible
     if t <= 0:
         return ""
-    # mix rgb(var(--c-surface-2)) toward rgb(var(--c-accent)) in sRGB channel space
-    base = (26, 30, 39)      # dark theme surface-2
-    accent = (96, 165, 250)  # dark theme accent
+    base = (33, 40, 43)       # dark theme surface-2
+    accent = (126, 199, 184)  # Academiq dark theme sage-teal accent
     mix = tuple(round(b + (a - b) * t) for b, a in zip(base, accent))
     return f"rgb({mix[0]} {mix[1]} {mix[2]})"
 

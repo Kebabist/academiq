@@ -1492,12 +1492,12 @@ def get_position_by_id(position_id: str) -> Optional[dict[str, Any]]:
 
 def get_global_search_results(query: str, limit: int = 20,
                               include_hidden: bool = False) -> dict[str, list[dict[str, Any]]]:
-    """Search across professors, universities, deadlines, and positions.
+    """Search across professors, universities, scholarships, deadlines, and positions.
 
-    Returns dict with keys: professors, universities, deadlines, positions
+    Returns dict with keys: professors, universities, scholarships, deadlines, positions
     """
     if not query or len(query.strip()) < 2:
-        return {"professors": [], "universities": [], "deadlines": [], "positions": []}
+        return {"professors": [], "universities": [], "scholarships": [], "deadlines": [], "positions": []}
 
     q = f"%{_escape_like(query.strip())}%"
     results = {}
@@ -1582,7 +1582,31 @@ def get_global_search_results(query: str, limit: int = 20,
             (q, q, q, *hide_params, limit),
         ).fetchall()
         results["positions"] = [dict(r) for r in rows]
-    
+
+        # Scholarships
+        sch_hide_seg = ""
+        sch_params: list[Any] = [q, q, q]
+        sch_hidden = [] if include_hidden or get_show_hidden() else get_hidden_countries()
+        if sch_hidden:
+            ph = ",".join("?" for _ in sch_hidden)
+            sch_hide_seg = f"AND (country IS NULL OR country = '' OR LOWER(country) NOT IN ({ph}))"
+            sch_params.extend(h.lower() for h in sch_hidden)
+        sch_params.append(limit)
+        try:
+            rows = conn.execute(
+                f"""SELECT id, name, university, country, funding_level, application_status, verification_status
+                    FROM scholarships
+                    WHERE archived = 0
+                      AND (name LIKE ? ESCAPE '\\' OR university LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')
+                      {sch_hide_seg}
+                    ORDER BY name COLLATE NOCASE ASC, id ASC
+                    LIMIT ?""",
+                sch_params,
+            ).fetchall()
+            results["scholarships"] = [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            results["scholarships"] = []
+
     return results
 
 

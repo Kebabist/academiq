@@ -70,7 +70,7 @@
  {{ field("opens_date", "Opening date", s.opens_date, type="date") }}
  {{ field("next_cycle", "Next expected cycle", s.next_cycle, placeholder="Only if the source supports it") }}
  {{ field("programme_start", "Programme start", s.programme_start) }}
- {{ field("priority_rank", "Priority rank", s.priority_rank) }}
+ {{ field("priority_rank", "Priority rank", s.priority_rank, type="number", min="1") }}
  {{ field("evidence_confidence", "Evidence confidence", s.evidence_confidence) }}
  {{ field("last_verified_date", "Last verified date", s.last_verified_date, type="date") }}
  {{ field("access_date", "Access date", s.access_date, type="date") }}
@@ -119,7 +119,7 @@
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
  {{ select("component_type", "Type", f.component_type, SCH_FUNDING_COMPONENT_TYPES) }}
  {{ field("amount_text", "Amount text", f.amount_text) }}
- {{ field("amount_value", "Amount value", f.amount_value if f.amount_value is not none else '', type="number", extra='step="0.01"') }}
+ {{ field("amount_value", "Amount value", f.amount_value if f.amount_value is not none else '', type="number", step="0.01", min="0") }}
  {{ field("currency", "Currency", f.currency, placeholder="EUR") }}
  {{ select("frequency", "Frequency", f.frequency, SCH_FREQUENCIES, blank="-") }}
  {{ field("conditions", "Conditions", f.conditions) }}
@@ -148,7 +148,7 @@
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
  {{ select("component_type", "Type", "tuition", SCH_FUNDING_COMPONENT_TYPES) }}
  {{ field("amount_text", "Amount text", "", placeholder="e.g. EUR 1,400 per month") }}
- {{ field("amount_value", "Amount value", "", type="number", extra='step="0.01" min="0"') }}
+ {{ field("amount_value", "Amount value", "", type="number", step="0.01", min="0") }}
  {{ field("currency", "Currency", "", placeholder="EUR") }}
  {{ select("frequency", "Frequency", "monthly", SCH_FREQUENCIES, blank="-") }}
  {{ field("conditions", "Conditions", "") }}
@@ -357,22 +357,23 @@
  <div><dt class="text-muted">Created at</dt><dd>{{ s.created_at or '-' }}</dd></div>
  <div><dt class="text-muted">Last verified</dt><dd>{{ s.last_verified_date or '-' }}</dd></div>
  </dl>
- <div class="overflow-x-auto border border-line rounded-lg">
+ <div class="overflow-x-auto border border-line rounded-lg" tabindex="0" role="region" aria-label="Change history, scrollable">
  <table class="w-full text-xs min-w-[42rem]">
+ <caption class="sr-only">Scholarship change history</caption>
  <thead class="bg-surface2/50 text-muted">
  <tr>
- <th class="text-left px-3 py-2">When (UTC)</th>
- <th class="text-left px-3 py-2">By</th>
- <th class="text-left px-3 py-2">Action</th>
- <th class="text-left px-3 py-2">Field</th>
- <th class="text-left px-3 py-2">Old → new</th>
- <th class="text-left px-3 py-2">Summary</th>
+ <th scope="col" class="text-left px-3 py-2">When</th>
+ <th scope="col" class="text-left px-3 py-2">By</th>
+ <th scope="col" class="text-left px-3 py-2">Action</th>
+ <th scope="col" class="text-left px-3 py-2">Field</th>
+ <th scope="col" class="text-left px-3 py-2">Old → new</th>
+ <th scope="col" class="text-left px-3 py-2">Summary</th>
  </tr>
  </thead>
  <tbody>
  {% for h in s.history %}
  <tr class="border-t border-line align-top">
- <td class="px-3 py-1.5 whitespace-nowrap">{{ h.changed_at }}</td>
+ <td class="px-3 py-1.5 whitespace-nowrap tabular-nums">{{ h.changed_at|local_ts }}</td>
  <td class="px-3 py-1.5">{{ h.changed_by }}</td>
  <td class="px-3 py-1.5">{{ h.action }}</td>
  <td class="px-3 py-1.5 break-all">{{ h.field_name or '' }}</td>

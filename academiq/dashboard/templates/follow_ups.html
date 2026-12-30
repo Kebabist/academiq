@@ -21,13 +21,14 @@
  {% if overdue %}
  <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[48rem]">
+ <caption class="sr-only">Overdue follow-ups</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2">Professor</th>
- <th class="px-4 py-2">University</th>
- <th class="px-4 py-2 hidden md:table-cell">Email</th>
- <th class="px-4 py-2 hidden lg:table-cell">Last sent</th>
- <th class="px-4 py-2 text-right">Contact / action</th>
+ <th scope="col" class="px-4 py-2">Professor</th>
+ <th scope="col" class="px-4 py-2">University</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Email</th>
+ <th scope="col" class="px-4 py-2 hidden lg:table-cell">Last sent</th>
+ <th scope="col" class="px-4 py-2 text-right">Contact / action</th>
  </tr>
  </thead>
  <tbody>
@@ -50,7 +51,7 @@
  </table>
  </div>
  {% else %}
- {{ empty_state("Nothing due; unanswered threshold " ~ days ~ "-day threshold") }}
+ {{ empty_state("Nothing due past the " ~ days ~ "-day unanswered threshold") }}
  {% endif %}
  {% endcall %}
 
@@ -58,13 +59,14 @@
  {% if waiting %}
  <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[48rem]">
+ <caption class="sr-only">Waiting and scheduled follow-ups</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2">Professor</th>
- <th class="px-4 py-2">University</th>
- <th class="px-4 py-2 hidden md:table-cell">Email</th>
- <th class="px-4 py-2 hidden lg:table-cell">Last sent</th>
- <th class="px-4 py-2 text-right">Contact / action</th>
+ <th scope="col" class="px-4 py-2">Professor</th>
+ <th scope="col" class="px-4 py-2">University</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Email</th>
+ <th scope="col" class="px-4 py-2 hidden lg:table-cell">Last sent</th>
+ <th scope="col" class="px-4 py-2 text-right">Contact / action</th>
  </tr>
  </thead>
  <tbody>

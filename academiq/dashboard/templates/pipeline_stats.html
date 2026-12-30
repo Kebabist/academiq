@@ -17,7 +17,7 @@
 </div>
 
 <div class="grid lg:grid-cols-2 gap-4">
- {% set stage_max = stats.stage_breakdown.values()|max if stats.stage_breakdown else 1 %}
+ {% set stage_max = (stats.stage_breakdown.values()|max or 1) if stats.stage_breakdown else 1 %}
  {% call card("Pipeline Stages") %}
  <div class="space-y-3">
  {% for st, cnt in stats.stage_breakdown.items() %}
@@ -35,7 +35,7 @@
  {% endcall %}
 
  {% set cb = stats.contact_breakdown %}
- {% set cb_max = cb.values()|max if cb else 1 %}
+ {% set cb_max = (cb.values()|max or 1) if cb else 1 %}
  {% call card("Outreach Status (deep reviewed)") %}
  <div class="space-y-3">
  {% for st, cnt in cb.items() %}
@@ -54,7 +54,7 @@
 
  {% for key, title in [('phd_rec_breakdown', 'PhD Recommendations'), ('ms_rec_breakdown', 'Masters Recommendations')] %}
  {% set bd = stats[key] %}
- {% set bd_max = bd.values()|max if bd else 1 %}
+ {% set bd_max = (bd.values()|max or 1) if bd else 1 %}
  {% call card(title) %}
  <div class="space-y-2.5">
  {% for rec, cnt in bd.items() %}

@@ -2,22 +2,22 @@
 {% set sel_classes = 'h-8 px-2 rounded-lg bg-surface border border-line text-xs max-w-[12rem]
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40' %}
 <div class="flex flex-wrap items-center gap-2 mb-4">
- <input type="search" name="search" value="{{ search }}" placeholder="Search universities&hellip;" autocomplete="off"
+ <input type="search" name="search" aria-label="Search universities" value="{{ search }}" placeholder="Search universities&hellip;" autocomplete="off"
  class="w-full sm:w-56 h-9 px-3 rounded-lg bg-surface border border-line text-sm placeholder-muted
  focus:outline-none focus:ring-2 focus:ring-accent/50">
- <select name="location_country" class="{{ sel_classes }}">
+ <select name="location_country" aria-label="Filter by country" class="{{ sel_classes }}">
  <option value="">All countries</option>
  {% for v in options.get('location_country', []) %}
  <option value="{{ v }}" {{ 'selected' if filters.get('location_country') == v }}>{{ v }}</option>
  {% endfor %}
  </select>
- <select name="fit_tier" class="{{ sel_classes }}">
+ <select name="fit_tier" aria-label="Filter by fit tier" class="{{ sel_classes }}">
  <option value="">All tiers</option>
  {% for v in options.get('fit_tier', []) %}
  <option value="{{ v }}" {{ 'selected' if filters.get('fit_tier') == v }}>{{ v }}</option>
  {% endfor %}
  </select>
- <select name="phd_recommendation" class="{{ sel_classes }}">
+ <select name="phd_recommendation" aria-label="Filter by PhD recommendation" class="{{ sel_classes }}">
  <option value="">PhD: all</option>
  {% for v in options.get('phd_recommendation', []) %}
  <option value="{{ v }}" {{ 'selected' if filters.get('phd_recommendation') == v }}>{{ v }}</option>

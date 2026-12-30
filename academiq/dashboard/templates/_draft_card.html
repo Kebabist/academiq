@@ -4,7 +4,7 @@
  {% call card("Latest Draft", (draft.at|local_ts) ~ (" · in Gmail drafts" if draft.gmail_saved else " · stored locally only")) %}
  <div class="flex items-center justify-between gap-2 mb-2">
  <h3 class="text-sm font-semibold">{{ draft.subject or '(no subject)' }}</h3>
- <button @click="navigator.clipboard.writeText($refs.body.innerText); copied = true; setTimeout(() => copied = false, 1500)"
+ <button type="button" @click="navigator.clipboard.writeText($refs.body.innerText).then(() => { copied = true; setTimeout(() => copied = false, 1500); }).catch(() => showUiError('Could not copy draft to clipboard.'))"
  class="shrink-0 h-7 px-2.5 rounded-lg border border-line text-xs hover:bg-surface2 transition-colors whitespace-nowrap">
  <span x-text="copied ? 'Copied!' : 'Copy'"></span>
  </button>

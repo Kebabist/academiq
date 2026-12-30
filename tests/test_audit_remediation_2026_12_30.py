@@ -762,3 +762,49 @@ class StageA6FrontendContractsTests(_TempDbCase):
         self.assertNotIn("font-mono text-xs\">None<", cand_html)
         # P2-10: dirty guard wired on scholarship_detail and discovery_candidate
         self.assertIn("data-dirty-guard", cand_html)
+
+
+class StageBAccessibilityAndUiTests(_TempDbCase):
+    def test_stage_b_contrast_tables_search_and_map(self) -> None:
+        from academiq.dashboard import scholarships_db as sdb
+        sdb.create_scholarship({"name": "Aurora AI Fellowship", "university": "Aurora U", "country": "Sweden"})
+        sdb.create_internship({"position": "Summer ML Intern", "organization": "Nordic Lab", "country": "Sweden", "mode": "hybrid", "paid": "paid", "status": "open"})
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            prof_id = conn.execute("SELECT id FROM professors LIMIT 1").fetchone()[0]
+            conn.execute("INSERT INTO agent_tasks(professor_id, task_type, status, requested_at) VALUES (?, 'fetch_papers', 'pending', '2026-12-30T10:00:00Z')", (prof_id,))
+            conn.execute("INSERT INTO positions(id, title, institution, track, status) VALUES ('POS-B1', 'PhD Pos', 'Test U', 'phd', 'open')")
+            conn.execute("INSERT INTO applications(id, name, status) VALUES ('APP-B1', 'Test App', 'not_applied')")
+            conn.commit()
+        finally:
+            conn.close()
+        c = TestClient(appmod.app, client=("127.0.0.1", 50060), base_url="http://127.0.0.1:8000")
+
+        # P2-03: no text-sky-500 on scholarships or internships
+        self.assertNotIn("text-sky-500", c.get("/scholarships").text)
+        self.assertNotIn("text-sky-500", c.get("/internships").text)
+        # P2-04 / P2-06: tokens & hover:pd-danger exist in CSS
+        css = (pathlib.Path(__file__).resolve().parents[1] / "academiq/dashboard/static/academiq.css").read_text(encoding="utf-8")
+        tw = (pathlib.Path(__file__).resolve().parents[1] / "academiq/dashboard/static/tailwind-input.css").read_text(encoding="utf-8")
+        self.assertIn("--c-border-control", tw)
+        self.assertIn(".hover\\:pd-danger:hover", css)
+        # P2-22: System Integrity tooltip removed, global search includes scholarships
+        self.assertNotIn("System Integrity", c.get("/scholarships").text)
+        sr = c.get("/search?q=Aurora")
+        self.assertEqual(sr.status_code, 200)
+        self.assertIn("Aurora AI Fellowship", sr.text)
+        # P2-23: key tables include scope="col" and caption
+        for route in ("/scholarships", "/internships", "/deadlines", "/positions", "/shortlist", "/activity", "/applications"):
+            html = c.get(route).text
+            self.assertIn('scope="col"', html, route)
+            self.assertIn('<caption class="sr-only">', html, route)
+        # P3-04 & P2-22: map uses Academiq sage-teal legend, aria-labels, no __mapDebug
+        mh = c.get("/map").text
+        self.assertIn('aria-label="Zoom in"', mh)
+        self.assertIn("rgb(126 199 184", mh)
+        self.assertNotIn("rgb(96 165 250", mh)
+        self.assertNotIn("__mapDebug", mh)
+        # Dead /tiers-board route removed
+        self.assertEqual(c.get("/tiers-board", headers={"Accept": "application/json"}).status_code, 404)
+        # P3-06: follow-ups typo fixed
+        self.assertNotIn("unanswered threshold 21-day threshold", c.get("/follow-ups").text)

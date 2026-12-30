@@ -1,16 +1,17 @@
 {% from "_macros.html" import rec_badge, score_chip, empty_state, icon with context %}
 <div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[60rem]">
+ <caption class="sr-only">Shortlisted professors</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2">#</th>
- <th class="px-4 py-2">Professor</th>
- <th class="px-4 py-2">University</th>
- <th class="px-4 py-2">PhD</th>
- <th class="px-4 py-2">MS</th>
- <th class="px-4 py-2 hidden lg:table-cell whitespace-nowrap">CS Rank</th>
- <th class="px-4 py-2 hidden md:table-cell">Email</th>
- <th class="px-4 py-2 text-right">Action</th>
+ <th scope="col" class="px-4 py-2">#</th>
+ <th scope="col" class="px-4 py-2">Professor</th>
+ <th scope="col" class="px-4 py-2">University</th>
+ <th scope="col" class="px-4 py-2">PhD</th>
+ <th scope="col" class="px-4 py-2">MS</th>
+ <th scope="col" class="px-4 py-2 hidden lg:table-cell whitespace-nowrap">CS Rank</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Email</th>
+ <th scope="col" class="px-4 py-2 text-right">Action</th>
  </tr>
  </thead>
  <tbody>
@@ -20,8 +21,8 @@
  <td class="px-4 py-2">
  <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  <div class="flex items-center gap-1 mt-1">
- {{ score_chip(p.final_score_phd) }}
- {{ score_chip(p.final_score_masters) }}
+ <span class="text-[0.65rem] text-muted" aria-hidden="true">PhD</span><span class="sr-only">PhD score</span>{{ score_chip(p.final_score_phd) }}
+ <span class="text-[0.65rem] text-muted ml-1" aria-hidden="true">MS</span><span class="sr-only">Masters score</span>{{ score_chip(p.final_score_masters) }}
  </div>
  {% if p.phd_why %}<div class="text-xs text-muted mt-1 line-clamp-1 max-w-[16rem]" title="{{ p.phd_why }}">{{ p.phd_why }}</div>{% endif %}
  </td>

@@ -102,7 +102,7 @@
  <svg x-show="!$store.theme.isDark" class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="3.2"/><path d="M10 2v1.6M10 16.4V18M2 10h1.6M16.4 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M15.7 4.3l-1.1 1.1M5.4 14.6l-1.1 1.1" stroke-linecap="round"/></svg>
  </button>
 
- <button type="button" @click="open = !open" class="pd-icon-btn" aria-label="Open navigation menu" :aria-expanded="open ? 'true' : 'false'" aria-controls="mobile-nav">
+ <button type="button" x-ref="mobileMenuBtn" @click="open = !open" class="pd-icon-btn" aria-label="Open navigation menu" :aria-expanded="open ? 'true' : 'false'" aria-controls="mobile-nav">
  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
  <path x-show="!open" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/>
  <path x-show="open" x-cloak stroke-linecap="round" d="M6 6l12 12M6 18L18 6"/>
@@ -110,7 +110,7 @@
  </button>
  </header>
 
- <div id="mobile-nav" x-show="open" x-cloak @click.outside="open = false" @keydown.escape.window="open = false"
+ <div id="mobile-nav" x-show="open" x-cloak @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $nextTick(() => $refs.mobileMenuBtn && $refs.mobileMenuBtn.focus()); }"
  class="pd-mobile-nav">
  <div class="flex items-center gap-2 px-1.5 pb-2.5 mb-2 border-b border-line">
  <span class="pd-brand-name text-base">Academiq</span>

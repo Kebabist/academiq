@@ -24,16 +24,17 @@
  <span class="text-xs text-muted">{{ g.links|length }} link(s)</span>
  </div>
  </header>
- <div class="overflow-x-auto">
+ <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Scholarship links table, scrollable">
  <table class="w-full text-sm min-w-[56rem]">
+ <caption class="sr-only">Linked scholarships for {{ g.professor_name }}</caption>
  <thead class="bg-surface2 text-muted text-xs uppercase tracking-wide">
  <tr>
- <th class="text-left px-4 py-2">Scholarship</th>
- <th class="text-left px-4 py-2">Verification</th>
- <th class="text-left px-4 py-2">Application</th>
- <th class="text-left px-4 py-2">Supervision</th>
- <th class="text-left px-4 py-2">Match</th>
- <th class="text-left px-4 py-2">Next deadline</th>
+ <th scope="col" class="text-left px-4 py-2">Scholarship</th>
+ <th scope="col" class="text-left px-4 py-2">Verification</th>
+ <th scope="col" class="text-left px-4 py-2">Application</th>
+ <th scope="col" class="text-left px-4 py-2">Supervision</th>
+ <th scope="col" class="text-left px-4 py-2">Match</th>
+ <th scope="col" class="text-left px-4 py-2">Next deadline</th>
  </tr>
  </thead>
  <tbody>

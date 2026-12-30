@@ -58,19 +58,20 @@
 {% if runs %}
 <div class="bg-surface border border-line rounded-xl p-4 mb-5">
  <h2 class="mb-2">Recent runs</h2>
- <div class="overflow-x-auto">
+ <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Recent runs table, scrollable">
  <table class="w-full text-sm">
- <thead><tr class="text-left text-xs text-muted border-b border-line"><th class="py-1 pr-3">Run</th><th class="py-1 pr-3">Source</th><th class="py-1 pr-3">Trigger</th><th class="py-1 pr-3">Status</th><th class="py-1 pr-3">Started</th><th class="py-1 pr-3">Finished</th><th class="py-1">Result / error</th></tr></thead>
+ <caption class="sr-only">Recent discovery collection runs</caption>
+ <thead><tr class="text-left text-xs text-muted border-b border-line"><th scope="col" class="py-1 pr-3">Run</th><th scope="col" class="py-1 pr-3">Source</th><th scope="col" class="py-1 pr-3">Trigger</th><th scope="col" class="py-1 pr-3">Status</th><th scope="col" class="py-1 pr-3">Started</th><th scope="col" class="py-1 pr-3">Finished</th><th scope="col" class="py-1">Result / error</th></tr></thead>
  <tbody>
  {% for r in runs %}
  <tr class="border-b border-line last:border-0 align-top">
  <td class="py-1 pr-3 font-mono text-xs">{{ r.id }}</td>
  <td class="py-1 pr-3 text-xs">{{ r.source_id }}</td>
  <td class="py-1 pr-3 text-xs">{{ r.trigger }}</td>
- <td class="py-1 pr-3 text-xs {{ 'pd-danger' if r.status == 'failed' else ('pd-warn' if r.status == 'completed_with_errors' else 'pd-ok') }}">{{ r.status }}</td>
- <td class="py-1 pr-3 text-xs text-muted">{{ r.started_at }}</td>
- <td class="py-1 pr-3 text-xs text-muted">{{ r.finished_at or '-' }}</td>
- <td class="py-1 text-xs text-muted break-words">{{ r.error or (r.stats.candidates ~ ' candidates, ' ~ r.stats.inserted ~ ' new, ' ~ r.stats.flagged ~ ' flagged') }}</td>
+ <td class="py-1 pr-3 text-xs {{ 'pd-danger' if r.status == 'failed' else ('pd-warn' if r.status == 'completed_with_errors' else ('text-muted' if r.status == 'running' else 'pd-ok')) }}">{{ r.status }}</td>
+ <td class="py-1 pr-3 text-xs text-muted whitespace-nowrap tabular-nums">{{ r.started_at|local_ts }}</td>
+ <td class="py-1 pr-3 text-xs text-muted whitespace-nowrap tabular-nums">{{ r.finished_at|local_ts if r.finished_at else '-' }}</td>
+ <td class="py-1 text-xs text-muted break-words">{{ r.error or ((r.stats.candidates or 0) ~ ' candidates, ' ~ (r.stats.inserted or 0) ~ ' new, ' ~ (r.stats.flagged or 0) ~ ' flagged') }}</td>
  </tr>
  {% endfor %}
  </tbody>
@@ -120,7 +121,7 @@
  <label class="text-xs text-muted">Enabled
  <span class="flex items-center gap-2 mt-1"><input type="hidden" name="enabled" value="0"><input type="checkbox" name="enabled" value="1" aria-label="Active" {{ 'checked' if s.enabled }} class="rounded border-line"> active</span>
  </label>
- <label class="text-xs text-muted">Schedule (days)<input name="schedule_days" value="{{ s.schedule_days }}" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="text-xs text-muted">Schedule (days)<input name="schedule_days" type="number" step="0.1" min="0.1" max="365" value="{{ s.schedule_days }}" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
  {% if s.connector in ('official_page', 'rss_feed') %}
  <label class="text-xs text-muted">Keywords (comma-separated)<input name="keywords" value="{{ s.keywords|join(', ') }}" placeholder="optional filter" class="mt-1 w-full h-8 px-2 rounded-lg bg-surface2/50 border border-line text-sm"></label>
  {% else %}
