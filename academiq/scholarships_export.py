@@ -599,6 +599,7 @@ def export_all(db_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
         rollback_dir = Path(tempfile.mkdtemp(prefix=f".{out.name or 'export'}-bak-", dir=str(out.parent)))
         backed_up: list[tuple[Path, Path]] = []
         created: list[Path] = []
+        rollback_ok = True
         try:
             for sp in staged_files.values():
                 src_file = Path(sp)
@@ -612,13 +613,20 @@ def export_all(db_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
                 src_file.replace(dst_file)
         except Exception:
             for dst_file in created:
-                dst_file.unlink(missing_ok=True)
+                try:
+                    dst_file.unlink(missing_ok=True)
+                except OSError:
+                    rollback_ok = False
             for bak_file, dst_file in reversed(backed_up):
                 if bak_file.exists():
-                    bak_file.replace(dst_file)
+                    try:
+                        bak_file.replace(dst_file)
+                    except OSError:
+                        rollback_ok = False
             raise
         finally:
-            shutil.rmtree(rollback_dir, ignore_errors=True)
+            if rollback_ok:
+                shutil.rmtree(rollback_dir, ignore_errors=True)
         return manifest
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)

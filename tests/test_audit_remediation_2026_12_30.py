@@ -1057,6 +1057,7 @@ class ResidualFindingsClosureTests(_TempDbCase):
         # Filter encodes reserved chars and Unicode, preserves empty -> ""
         for raw, expected in (
             ("", ""),
+            (0, "0"),
             ("a b", "a%20b"),
             ("café", "caf%C3%A9"),
             ("a%b", "a%25b"),
@@ -1103,6 +1104,10 @@ class ResidualFindingsClosureTests(_TempDbCase):
         # _error_redirect encodes query-parameter delimiters safely
         redir = appmod._error_redirect("/scholarships/SCH-1#funding", "bad&val=1#x")
         self.assertEqual(redir.headers["location"], "/scholarships/SCH-1?error=bad%26val%3D1%23x#funding")
+        # _application_tbody.html encodes pr.id, a.id, and e.id on remove/action forms
+        app_tpl = (Path(__file__).resolve().parents[1] / "academiq" / "dashboard" / "templates" / "_application_tbody.html").read_text(encoding="utf-8")
+        self.assertIn("/applications/{{ a.id|path_seg }}/professors/{{ pr.id|path_seg }}/remove", app_tpl)
+        self.assertIn("/applications/{{ a.id|path_seg }}/events/{{ e.id|path_seg }}/delete", app_tpl)
 
     def test_http_500_security_headers_and_generic_body(self) -> None:
         from starlette.routing import Route
@@ -1125,6 +1130,15 @@ class ResidualFindingsClosureTests(_TempDbCase):
             self.assertEqual(r_json.status_code, 500)
             self.assertEqual(r_json.json(), {"detail": "Internal Server Error"})
             self.assertEqual(r_json.headers.get("x-frame-options"), "DENY")
+            # Fallback HTML 500 still emits headers even if template rendering raises (e.g. broken DB)
+            from unittest import mock
+            with mock.patch.object(appmod.templates, "TemplateResponse", side_effect=RuntimeError("DB_DOWN_INTERNAL")):
+                r_fb = c.get("/__test_boom__", headers={"Accept": "text/html"})
+            self.assertEqual(r_fb.status_code, 500)
+            self.assertNotIn("DB_DOWN_INTERNAL", r_fb.text)
+            self.assertEqual(r_fb.headers.get("x-content-type-options"), "nosniff")
+            self.assertEqual(r_fb.headers.get("x-frame-options"), "DENY")
+            self.assertIn("default-src 'self'", r_fb.headers.get("content-security-policy", ""))
         finally:
             appmod.app.router.routes.remove(route)
 

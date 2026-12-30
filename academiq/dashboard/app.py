@@ -369,7 +369,7 @@ templates.env.filters["safe_href"] = _safe_href
 templates.env.filters["safe_mailto"] = _safe_mailto
 def _path_seg(value: object) -> str:
     """Percent-encode one URL path segment or query value with safe=''."""
-    return quote(str(value or ""), safe="")
+    return quote("" if value is None else str(value), safe="")
 
 
 templates.env.filters["path_seg"] = _path_seg
@@ -505,12 +505,20 @@ async def _academiq_server_error_handler(request: Request, exc: Exception):
     accept = (request.headers.get("accept") or "").lower()
     is_htmx = bool(request.headers.get("hx-request"))
     if not is_htmx and request.method == "GET" and "text/html" in accept:
-        resp = templates.TemplateResponse(
-            request,
-            "error.html",
-            {"status_code": 500, "detail": "Internal Server Error"},
-            status_code=500,
-        )
+        try:
+            resp = templates.TemplateResponse(
+                request,
+                "error.html",
+                {"status_code": 500, "detail": "Internal Server Error"},
+                status_code=500,
+            )
+        except Exception:
+            resp = HTMLResponse(
+                "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>500 - Academiq</title></head>"
+                "<body><h1>500 Internal Server Error</h1><p>An unexpected error occurred.</p>"
+                "<p><a href='/'>Back to Overview</a></p></body></html>",
+                status_code=500,
+            )
     else:
         resp = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
     return _apply_security_headers(resp)
