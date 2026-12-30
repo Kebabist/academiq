@@ -63,15 +63,18 @@ the saved preference or the system setting.
 | `--c-bg` | 244 242 236 | 17 21 23 | Page background |
 | `--c-surface` | 255 255 253 | 24 29 32 | Cards, inputs, sidebar |
 | `--c-surface-2` | 235 232 223 | 33 40 43 | Table headers, hovers, chips |
-| `--c-line` | 205 199 186 | 58 68 72 | Borders and dividers |
+| `--c-line` | 205 199 186 | 58 68 72 | Decorative dividers and card borders |
+| `--c-border-control` | 132 126 114 | 112 126 132 | Form control and focusable input borders (non-text 3:1+ target) |
 | `--c-ink` | 28 36 44 | 233 233 226 | Primary text |
 | `--c-muted` | 84 94 102 | 168 178 179 | Secondary text, labels |
 | `--c-accent` | 20 78 72 | 126 199 184 | Links, primary buttons, focus |
 
 Semantic colours live in `academiq.css`: `--pd-ok` (green, approved and open),
 `--pd-warn` (ochre, needs review), `--pd-danger` (brick red, reject, failed,
-overdue). Contrast checks on the light theme: ink on bg 13.6:1, muted on bg
-6.1:1, accent on bg 8.3:1, white text on accent 8.9:1.
+overdue). Measured contrast ratios on `--c-bg` (light theme): ink 14.02:1,
+muted 5.92:1, accent 8.48:1; white text on accent 9.49:1, `--c-surface` on
+accent 9.48:1. Control borders (`--c-border-control`) against `--c-surface`
+measure 4.03:1 (light) and 4.05:1 (dark), meeting WCAG 2.2 SC 1.4.11.
 
 ## Spacing and layout
 
@@ -143,4 +146,6 @@ animations and smooth scrolling. No entrance animations, no parallax.
 
 ## AntiSlop delivery gate
 
-Result for this redesign: see `docs/UI_UX_AUDIT_AND_REDESIGN.md`, section H.
+Historical result for the initial Reading Room redesign: see
+`docs/UI_UX_AUDIT_AND_REDESIGN.md`, section H. Subsequent remediation results
+are recorded in `docs/audit/FULL_STACK_AUDIT_REMEDIATION_2026-12-30.md`.

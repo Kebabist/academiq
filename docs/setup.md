@@ -36,13 +36,13 @@ this folder (or pass `--db` / set `ACADEMIQ_DB_PATH`).
 ## Real data
 
 ```bash
-academiq import csrankings                     # everything (~30k rows)
+academiq import csrankings                     # everything (~10k rows)
 academiq import csrankings --region europe     # or filter
 academiq import csrankings --country "South Korea" --country Japan
 ```
 
 Dataset files are downloaded from the CSRankings GitHub repo and cached in
-`~/.cache/academiq/csrankings` for a week (`--refresh` forces re-download).
+`~/.cache/academiq/csrankings` (or `$XDG_CACHE_HOME/academiq/csrankings`) for a week (`--refresh` forces re-download).
 
 Rows land in stage `triaged` with status `not_contacted` — ready for the
 scoring pass. Re-running the import is idempotent: existing rows get
