@@ -7,7 +7,6 @@ through dashboard.db; no ORM.
 from __future__ import annotations
 
 import ipaddress
-import json
 import math
 import re
 import secrets
@@ -459,7 +458,7 @@ MAP_TITLE_ALIASES: dict[str, list[str]] = {
 
 # Every title present in the vendored SVG (for the datalist suggestions).
 from pathlib import Path as _Path
-_svg_src = (_Path(__file__).resolve().parent / "templates" / "_world_map.html").read_text()
+_svg_src = (_Path(__file__).resolve().parent / "templates" / "_world_map.html").read_text(encoding="utf-8")
 ALL_MAP_TITLES: list[str] = sorted(set(re.findall(r"<title>([^<]+)</title>", _svg_src)))
 
 templates.env.globals["all_titles"] = ALL_MAP_TITLES
@@ -621,7 +620,6 @@ def professors_page(request: Request):
     params = _table_params(request)
     options = db.retry_once_on_lock(db.get_filter_options)
     ctx = _table_context(request, params, options)
-    ctx["filter_options_json"] = json.dumps(options)
     return templates.TemplateResponse(request, "professors.html", ctx)
 
 
@@ -1265,8 +1263,9 @@ def _remember_submission(token: str, kind: str, record_id: str) -> None:
     if not token:
         return
     with _SUBMIT_LOCK:
-        if len(_SUBMIT_TOKENS) > 2000:
-            _SUBMIT_TOKENS.clear()
+        if len(_SUBMIT_TOKENS) >= 2000:
+            for old_key in list(_SUBMIT_TOKENS)[:1000]:
+                del _SUBMIT_TOKENS[old_key]
         _SUBMIT_TOKENS[token] = (kind, record_id)
 
 

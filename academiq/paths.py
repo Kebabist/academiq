@@ -1,7 +1,7 @@
 """Path resolution for the academiq database and profile file.
 
 Resolution order (highest first):
-  1. explicit argument (--db / --profile)
+  1. explicit argument (--db)
   2. environment variable (ACADEMIQ_DB_PATH / ACADEMIQ_PROFILE)
   3. conventional files in the current working directory
      (./data/academiq.sqlite, ./profile.toml)

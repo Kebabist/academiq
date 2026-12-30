@@ -808,3 +808,96 @@ class StageBAccessibilityAndUiTests(_TempDbCase):
         self.assertEqual(c.get("/tiers-board", headers={"Accept": "application/json"}).status_code, 404)
         # P3-06: follow-ups typo fixed
         self.assertNotIn("unanswered threshold 21-day threshold", c.get("/follow-ups").text)
+
+
+class StageCHttpExportsCliAndPerfTests(_TempDbCase):
+    def test_p2_08_p3_09_proxy_disabled_ipv6_allowlist_and_safe_href_creds(self) -> None:
+        import os
+        import urllib.request
+        from unittest import mock
+        from academiq.discovery import http as dhttp, normalize as dnorm
+
+        # In Python 3.12, build_opener(ProxyHandler({})) omits ProxyHandler so env proxies are ignored.
+        proxy_handlers = [h for h in dhttp._OPENER.handlers if isinstance(h, urllib.request.ProxyHandler)]
+        self.assertEqual(proxy_handlers, [])
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:9999", "HTTP_PROXY": "http://127.0.0.1:9999"}):
+            default_op = urllib.request.build_opener()
+            pinned_op = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                dhttp._SafeRedirectHandler(),
+                dhttp._PinnedHTTPHandler(),
+                dhttp._PinnedHTTPSHandler(),
+            )
+        self.assertTrue(any(isinstance(h, urllib.request.ProxyHandler) for h in default_op.handlers))
+        self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler) for h in pinned_op.handlers))
+        # Bracketed IPv6 literal with port is normalized and blocked as loopback
+        with self.assertRaises(dhttp.HttpError):
+            dhttp.normalize_host_allowlist("[::1]:8080")
+        # safe_href rejects credentials even when allow_relative=True
+        self.assertEqual(dnorm.safe_href("https://user:pass@example.org/x", allow_relative=True), "")
+        self.assertEqual(dnorm.safe_href("https://example.org/ok", allow_relative=True), "https://example.org/ok")
+
+    def test_p2_17_export_missing_db_xml_ctrl_and_sheets(self) -> None:
+        import zipfile
+        from academiq import scholarships_export as sexp
+        from academiq.dashboard import scholarships_db as sdb
+
+        missing = self.dir / "nope.sqlite"
+        with self.assertRaises(FileNotFoundError):
+            sexp.export_all(missing, self.dir / "out-missing")
+        self.assertFalse(missing.exists())
+
+        sid = sdb.create_scholarship({
+            "name": "Ctrl\x0bChar|Test", "university": "Uni|X", "country": "DE",
+            "notes": "line1\x00line2", "application_status": "open",
+        })
+        sdb.add_deadline(sid, {"deadline_type": "Scholarship application", "deadline_date": "2020-01-01"})
+        out = self.dir / "export_out"
+        manifest = sexp.export_all(self.db_path, out)
+        # Past deadline excluded from next_dl in report markdown
+        md = (out / "funding_database_report.md").read_text(encoding="utf-8")
+        self.assertNotIn("2020-01-01", md)
+        self.assertIn("CtrlChar/Test", md)
+        self.assertNotIn("\x0b", md)
+        self.assertNotIn("\x00", md)
+        # XLSX is valid XML with History & Imports sheets and stripped illegal control chars
+        with zipfile.ZipFile(manifest["files"]["xlsx"]) as z:
+            wb = z.read("xl/workbook.xml").decode("utf-8")
+            self.assertIn('name="History"', wb)
+            self.assertIn('name="Imports"', wb)
+            sheet1 = z.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertNotIn("\x0b", sheet1)
+            self.assertNotIn("\x00", sheet1)
+
+    def test_p2_21_bare_discovery_and_init_db_and_perf_indexes(self) -> None:
+        import os
+        from academiq import cli
+        old_cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            # Bare `academiq discovery` and both `--db` orderings exit 0
+            self.assertEqual(cli.main(["discovery", "--db", str(self.db_path)]), 0)
+            self.assertEqual(cli.main(["discovery", "--db", str(self.db_path), "status"]), 0)
+            self.assertEqual(cli.main(["discovery", "status", "--db", str(self.db_path)]), 0)
+            # `academiq init --db` creates target DB cleanly without polluting repo root
+            new_db = self.dir / "sub" / "custom.sqlite"
+            self.assertEqual(cli.main(["init", "--db", str(new_db)]), 0)
+            self.assertTrue(new_db.is_file())
+        finally:
+            os.chdir(old_cwd)
+        # Stage C performance indexes exist after migration
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            idx = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
+            for expected in (
+                "idx_professors_country",
+                "idx_program_deadlines_date",
+                "idx_scholarships_archived_prog",
+                "idx_applications_prog_sch",
+                "idx_disc_candidates_country",
+                "idx_disc_candidates_dup_of",
+                "idx_disc_candidates_run_id",
+            ):
+                self.assertIn(expected, idx)
+        finally:
+            conn.close()

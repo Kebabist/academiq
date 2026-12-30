@@ -897,7 +897,8 @@ class ExportTests(unittest.TestCase):
             ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
             sheet_names = [s.attrib["name"] for s in wb.findall(".//m:sheet", ns)]
             self.assertEqual(sheet_names, ["Scholarships", "Funding_Components", "Deadlines",
-                                           "Documents", "Professor_Matches", "Internships", "Export_Info"])
+                                           "Documents", "Professor_Matches", "Internships",
+                                           "History", "Imports", "Export_Info"])
             # every sheet XML parses and contains expected values
             for i in range(1, len(sheet_names) + 1):
                 ET.fromstring(z.read(f"xl/worksheets/sheet{i}.xml"))

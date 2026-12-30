@@ -103,7 +103,10 @@ def normalize_host_allowlist(raw: Any) -> tuple[str, ...]:
             candidate = candidate.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
             if "@" in candidate or "*" in candidate:
                 raise HttpError(0, item, "wildcards and credentials are not allowed in host allowlist")
-            host = candidate.split(":", 1)[0] if not candidate.startswith("[") else candidate.strip("[]")
+            if candidate.startswith("[") and "]" in candidate:
+                host = candidate[1:candidate.index("]")]
+            else:
+                host = candidate.split(":", 1)[0]
         host = host.strip().lower().rstrip(".")
         if not host or "*" in host or any(ch.isspace() for ch in host):
             raise HttpError(0, item, "invalid allowed host")
@@ -227,11 +230,10 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new_req
 
 
-# Private opener for discovery requests only: redirects are validated and every connection
-# is pinned to a validated public IP. It is never installed globally, so other code in the
-# same process (dashboard, CLI, tests) keeps the default urllib behaviour.
+# Private opener for discovery requests only: proxies disabled, redirects validated,
+# and every connection pinned to a validated public IP.
 _OPENER = urllib.request.build_opener(
-    _SafeRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler())
+    urllib.request.ProxyHandler({}), _SafeRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler())
 
 _ROBOTS_CACHE: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None, str]] = {}
 _ROBOTS_LOCK = threading.Lock()
@@ -396,7 +398,7 @@ def http_fetch(
     host_list = normalize_host_allowlist(allowed_hosts) if allowed_hosts else None
     validate_fetch_url(url, allowed_hosts=host_list)
     opener = _OPENER if not host_list else urllib.request.build_opener(
-        _SafeRedirectHandler(host_list), _PinnedHTTPHandler(), _PinnedHTTPSHandler()
+        urllib.request.ProxyHandler({}), _SafeRedirectHandler(host_list), _PinnedHTTPHandler(), _PinnedHTTPSHandler()
     )
     req_headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/html, application/xml;q=0.9, */*;q=0.5"}
     if headers:

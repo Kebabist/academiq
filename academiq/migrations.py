@@ -611,6 +611,23 @@ def _discovery_constraints(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
+def _performance_indexes(conn: sqlite3.Connection) -> None:
+    """Create missing query-path indexes idempotently when target tables exist."""
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_professors_country ON professors(location_country)",
+        "CREATE INDEX IF NOT EXISTS idx_program_deadlines_date ON program_deadlines(deadline_date)",
+        "CREATE INDEX IF NOT EXISTS idx_scholarships_archived_prog ON scholarships(archived, university_program_id)",
+        "CREATE INDEX IF NOT EXISTS idx_applications_prog_sch ON applications(program_id, scholarship_id)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_country ON discovery_candidates(country)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_dup_of ON discovery_candidates(duplicate_of)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_run_id ON discovery_candidates(run_id)",
+    ):
+        match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", stmt, re.I)
+        if match and not _table_exists(conn, match.group(1)):
+            continue
+        conn.execute(stmt)
+
+
 # Each step has a version number. A step reruns when the database records
 # a lower version for that step name, so partial or older states self-heal.
 STEPS = [
@@ -622,6 +639,7 @@ STEPS = [
     ("discovery-and-professor-constraints", _discovery_constraints, 4),
     ("p0-foreign-keys", _foreign_keys_schema, 2),
     ("applications-scholarship-link", _applications_scholarship_link, 1),
+    ("performance-indexes", _performance_indexes, 1),
 ]
 
 

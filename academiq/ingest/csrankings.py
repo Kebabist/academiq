@@ -57,10 +57,12 @@ ABBREV_INSTITUTIONS = {
 
 
 def cache_dir(explicit: str | None = None) -> Path:
+    import os
     if explicit:
         p = Path(explicit).expanduser().resolve()
     else:
-        base = Path.home() / ".cache" / "academiq" / "csrankings"
+        xdg = os.environ.get("XDG_CACHE_HOME")
+        base = (Path(xdg) if xdg else Path.home() / ".cache") / "academiq" / "csrankings"
         p = base.resolve()
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -86,9 +88,12 @@ def _same_identity(row, name: str, affiliation: str) -> bool:
             and norm_name(row["university"] or "") == norm_name(affiliation))
 
 
+_MAX_CSV_BYTES = 50 * 1024 * 1024
+
+
 def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
                   force: bool = False, log=print) -> None:
-    """Download any missing/older-than-a-week dataset files."""
+    """Download any missing/older-than-a-week dataset files with bounded byte cap."""
     own_client = client is None
     client = client or httpx.Client(timeout=60, follow_redirects=True)
     try:
@@ -98,11 +103,20 @@ def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
                 continue
             url = f"{BASE_URL}/{fname}"
             log(f"  downloading {fname} ...")
-            r = client.get(url)
-            r.raise_for_status()
             tmp = dst.with_suffix(".tmp")
-            tmp.write_bytes(r.content)
-            tmp.replace(dst)
+            try:
+                buf = bytearray()
+                with client.stream("GET", url) as r:
+                    r.raise_for_status()
+                    for chunk in r.iter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > _MAX_CSV_BYTES:
+                            raise ValueError(f"{fname} exceeded {_MAX_CSV_BYTES} byte safety cap")
+                tmp.write_bytes(bytes(buf))
+                tmp.replace(dst)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
     finally:
         if own_client:
             client.close()
