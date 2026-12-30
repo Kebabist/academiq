@@ -112,3 +112,26 @@ that did not yet exist when the runs executed):
   documentation edits.
 - **Not executed:** remote GitHub Actions CI and production DB migrations have
   not been run for the post-`v0.2.0` discovery revision.
+
+For the December 30, 2026 full-stack audit remediation branch
+(`remediation/full-stack-audit-2026-12-30`, branched from `7d2d21d`):
+
+- **Commit `510d1b1` (Windows, local):** `ruff check --no-cache .` (`0.17.8`),
+  `python -m compileall -q academiq tests scripts`, and
+  `git diff --check 7d2d21d..HEAD` all exited `0`. Full offline suites passed
+  on both Python `3.12.10` (`Ran 347 tests in 148.930s`, `OK (skipped=13)`) and
+  Python `3.11.15` (`Ran 347 tests in 146.423s`, `OK (skipped=13)`). The 13
+  skips are the 11 opt-in `ACADEMIQ_LIVE_SMOKE=1` tests and 2 Windows OS-policy
+  symlink tests (skips are not passes).
+- **Commit `1f9b67f` (working tree validated before commit, CSS/template fix
+  for `#htmx-error-banner` `[hidden]` specificity):** Tailwind CSS rebuild
+  (`1209ms`, zero drift), `ruff check --no-cache .`,
+  `tests.test_audit_remediation_2026_12_30` + `tests.test_browser_discovery`
+  (`Ran 37 tests in 28.245s`, `OK`), and a 20-screenshot headless Chrome CDP
+  pass (`375x812`, `768x1024`, `1280x800`, `1440x900`, light and dark) with
+  zero overflows, zero console errors, and `#htmx-error-banner` hidden on load.
+- **Not executed:** full 347-test suites were not re-run after `1f9b67f`
+  (only the 37 targeted + Chrome browser tests and 20-screenshot CDP pass were
+  re-run), remote GitHub Actions CI has not run on this unpushed branch,
+  `ACADEMIQ_LIVE_SMOKE=1` was not run, and live Gmail OAuth/API calls were not
+  run.
