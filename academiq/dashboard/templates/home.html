@@ -36,7 +36,7 @@
  {% for f in followups %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- <a href="/professor/{{ f.id }}" class="text-sm font-medium hover:text-accent truncate block">{{ f.professor }}</a>
+ <a href="/professor/{{ f.id|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ f.professor }}</a>
  <span class="text-xs text-muted truncate block">{{ f.university }}</span>
  </div>
  <span class="pd-badge pd-badge-danger shrink-0">
@@ -126,7 +126,7 @@
  {% for c in confirmations %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- <a href="/professor/{{ c.professor_id }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
+ <a href="/professor/{{ c.professor_id|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
  <span class="text-xs text-muted truncate block">{{ c.university }}</span>
  </div>
  <div class="flex items-center gap-2 shrink-0">

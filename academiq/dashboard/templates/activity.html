@@ -38,7 +38,7 @@
  </span>
  </td>
  <td class="px-4 py-2.5 max-w-[14rem]">
- <a href="/professor/{{ t.professor_id }}" class="hover:text-accent truncate block" title="{{ t.professor_id }}">
+ <a href="/professor/{{ t.professor_id|path_seg }}" class="hover:text-accent truncate block" title="{{ t.professor_id }}">
  {{ t.professor_id.split('-university-')[0].replace('-', ' ')|title if '-university-' in t.professor_id else t.professor_id }}</a>
  <span class="text-xs text-muted truncate block">{{ t.professor_id.split('-university-', 1)[1]|replace('-', ' ')|title if '-university-' in t.professor_id else '' }}</span>
  </td>

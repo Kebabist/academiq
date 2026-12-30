@@ -575,26 +575,50 @@ def export_all(db_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
         write_xlsx(data, xlsx_path)
         staged_files["xlsx"] = str(xlsx_path)
 
-        out.mkdir(parents=True, exist_ok=True)
-        final_files: dict[str, str] = {}
-        for key, sp in staged_files.items():
-            src_file = Path(sp)
-            dst_file = out / src_file.name
-            src_file.replace(dst_file)
-            final_files[key] = str(dst_file)
-
+        out_resolved = out.resolve()
+        final_files = {key: str(out / Path(sp).name) for key, sp in staged_files.items()}
         manifest = {
             "generated_at": data["metadata"]["generated_at"],
             "snapshot": SNAPSHOT_FLAG,
             "source_database": data["metadata"]["source_database"],
-            "out_dir": str(out.resolve()),
+            "out_dir": str(out_resolved),
             "files": final_files,
             "counts": data["metadata"]["counts"],
         }
         tmp_manifest = stage_dir / "export_manifest.json"
         tmp_manifest.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf-8")
-        tmp_manifest.replace(out / "export_manifest.json")
+        staged_files["manifest"] = str(tmp_manifest)
         final_files["manifest"] = str(out / "export_manifest.json")
+
+        # All-or-nothing commit: atomic directory rename when target doesn't exist,
+        # or backup-and-rollback per generated file when updating an existing directory.
+        if not out.exists():
+            stage_dir.rename(out)
+            return manifest
+
+        rollback_dir = Path(tempfile.mkdtemp(prefix=f".{out.name or 'export'}-bak-", dir=str(out.parent)))
+        backed_up: list[tuple[Path, Path]] = []
+        created: list[Path] = []
+        try:
+            for sp in staged_files.values():
+                src_file = Path(sp)
+                dst_file = out / src_file.name
+                if dst_file.exists():
+                    bak_file = rollback_dir / src_file.name
+                    dst_file.replace(bak_file)
+                    backed_up.append((bak_file, dst_file))
+                else:
+                    created.append(dst_file)
+                src_file.replace(dst_file)
+        except Exception:
+            for dst_file in created:
+                dst_file.unlink(missing_ok=True)
+            for bak_file, dst_file in reversed(backed_up):
+                if bak_file.exists():
+                    bak_file.replace(dst_file)
+            raise
+        finally:
+            shutil.rmtree(rollback_dir, ignore_errors=True)
         return manifest
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)

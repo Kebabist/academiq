@@ -55,7 +55,7 @@
  {% if a.professors %}
  <div class="flex flex-wrap gap-1">
  {% for pr in a.professors %}
- <a href="/professor/{{ pr.id }}"
+ <a href="/professor/{{ pr.id|path_seg }}"
  class="pd-badge pd-badge-neutral hover:border-accent/60">{{ pr.professor }}</a>
  {% endfor %}
  </div>
@@ -145,7 +145,7 @@
  <div class="flex flex-wrap gap-1 mb-2">
  {% for pr in a.professors %}
  <span class="pd-badge pd-badge-neutral gap-1">
- <a href="/professor/{{ pr.id }}" class="hover:text-accent">{{ pr.professor }}</a>
+ <a href="/professor/{{ pr.id|path_seg }}" class="hover:text-accent">{{ pr.professor }}</a>
  <form method="post" action="/applications/{{ a.id }}/professors/{{ pr.id }}/remove" class="inline">
  <button class="text-muted hover:pd-danger" aria-label="Remove {{ pr.professor }}">&times;</button>
  </form>

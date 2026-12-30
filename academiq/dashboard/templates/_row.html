@@ -7,7 +7,7 @@
  @change="$store.bulk.toggle($el.dataset.rid)">
  </td>
  <td class="px-2.5 py-2 max-w-[11rem]">
- <a href="/professor/{{ r.id }}" class="font-medium hover:text-accent truncate block">{{ r.professor }}</a>
+ <a href="/professor/{{ r.id|path_seg }}" class="font-medium hover:text-accent truncate block">{{ r.professor }}</a>
  </td>
  <td class="px-2.5 py-2 text-muted max-w-[13rem]"><span class="truncate block">{{ r.university }}</span></td>
  <td class="px-2.5 py-2 text-xs text-muted whitespace-nowrap">{{ r.location_country or '-' }}</td>
@@ -27,7 +27,7 @@
  <select name="status" aria-label="Status for {{ r.professor }}"
  class="w-[9.5rem] max-w-full text-xs rounded-md border border-line bg-surface px-1.5 py-1
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40"
- hx-post="/professor/{{ r.id }}/status" hx-target="closest tr" hx-swap="outerHTML">
+ hx-post="/professor/{{ r.id|path_seg }}/status" hx-target="closest tr" hx-swap="outerHTML">
  {% for s in STATUS_TAXONOMY %}
  <option value="{{ s }}" {{ 'selected' if r.status == s }}>{{ STATUS_LABELS.get(s, s) }}</option>
  {% endfor %}

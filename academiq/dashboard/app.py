@@ -367,7 +367,12 @@ templates.env.filters["days_until"] = _days_until
 from ..discovery.normalize import safe_href as _safe_href, safe_mailto as _safe_mailto
 templates.env.filters["safe_href"] = _safe_href
 templates.env.filters["safe_mailto"] = _safe_mailto
-templates.env.filters["path_seg"] = lambda value: quote(str(value or ""), safe="")
+def _path_seg(value: object) -> str:
+    """Percent-encode one URL path segment or query value with safe=''."""
+    return quote(str(value or ""), safe="")
+
+
+templates.env.filters["path_seg"] = _path_seg
 templates.env.globals["today"] = date.today().isoformat()
 templates.env.globals["STATUS_TAXONOMY"] = STATUS_TAXONOMY
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
@@ -493,6 +498,22 @@ async def _academiq_http_exception_handler(request: Request, exc: StarletteHTTPE
             status_code=404,
         )
     return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _academiq_server_error_handler(request: Request, exc: Exception):
+    accept = (request.headers.get("accept") or "").lower()
+    is_htmx = bool(request.headers.get("hx-request"))
+    if not is_htmx and request.method == "GET" and "text/html" in accept:
+        resp = templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": 500, "detail": "Internal Server Error"},
+            status_code=500,
+        )
+    else:
+        resp = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+    return _apply_security_headers(resp)
 
 
 @app.post("/settings/hidden-countries")
@@ -843,13 +864,13 @@ def university_set_tier(slug: str, tier: str = Form("")):
         db.retry_once_on_lock(db.set_university_tier, slug, tier or None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return RedirectResponse(f"/university/{quote(slug)}", status_code=303)
+    return RedirectResponse(f"/university/{_path_seg(slug)}", status_code=303)
 
 
 @app.post("/university/{slug}/favorite")
 def university_toggle_favorite(slug: str):
     db.retry_once_on_lock(db.toggle_favorite_university, slug)
-    return RedirectResponse(f"/university/{quote(slug)}", status_code=303)
+    return RedirectResponse(f"/university/{_path_seg(slug)}", status_code=303)
 
 
 # --- Tier board (/tiers) --------------------------------------------------------
@@ -909,7 +930,7 @@ def map_page(request: Request):
         if s["hidden"]:
             s["href"] = None  # honor the hiding: no link while hidden
         else:
-            s["href"] = "/country/" + quote(s["country"])
+            s["href"] = "/country/" + _path_seg(s["country"])
         s["fill"] = _country_fill(s["contacted"], s["prof_count"], s["hidden"])
         if s["iso"]:
             mapped.append(s)
@@ -1239,7 +1260,7 @@ def _safe_next(value: str, default: str) -> str:
 def _error_redirect(path: str, message: str):
     base, _, fragment = path.partition("#")
     sep = "&" if "?" in base else "?"
-    url = f"{base}{sep}error={quote(message)}"
+    url = f"{base}{sep}error={_path_seg(message)}"
     if fragment:
         url += f"#{fragment}"
     return RedirectResponse(url, status_code=303)
@@ -1328,7 +1349,7 @@ def scholarships_export_action(request: Request):
         manifest = scholarships_export.export_all(db.db_path(), out)
     except Exception:
         return _error_redirect("/scholarships", "Export failed. Check that the export folder is writable.")
-    return RedirectResponse(f"/scholarships?exported={quote(Path(manifest['out_dir']).name)}", status_code=303)
+    return RedirectResponse(f"/scholarships?exported={_path_seg(Path(manifest['out_dir']).name)}", status_code=303)
 
 
 @app.get("/scholarships/new", response_class=HTMLResponse)
@@ -1349,7 +1370,7 @@ async def scholarship_create(request: Request):
     token = sdb._s(form.get("submission_token"))
     prior = _prior_submission(token)
     if prior and prior[0] == "scholarship":
-        return RedirectResponse(f"/scholarships/{quote(prior[1])}?saved=1", status_code=303)
+        return RedirectResponse(f"/scholarships/{_path_seg(prior[1])}?saved=1", status_code=303)
     try:
         sid = sdb.create_scholarship(data)
     except sdb.ValidationError as exc:
@@ -1358,7 +1379,7 @@ async def scholarship_create(request: Request):
             "submission_token": token or _new_submission_token(),
         }, status_code=400)
     _remember_submission(token, "scholarship", sid)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1", status_code=303)
 
 
 @app.get("/scholarships/{scholarship_id}", response_class=HTMLResponse)
@@ -1384,7 +1405,7 @@ async def scholarship_update(request: Request, scholarship_id: str):
         if ctx is None:
             raise HTTPException(status_code=404, detail="Scholarship not found")
         return templates.TemplateResponse(request, "scholarship_detail.html", ctx, status_code=400)
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/archive")
@@ -1405,8 +1426,8 @@ async def scholarship_funding_add(request: Request, scholarship_id: str):
     try:
         sdb.add_funding(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#funding", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#funding", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#funding", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#funding", status_code=303)
 
 
 @app.post("/funding/{funding_id}/update")
@@ -1421,8 +1442,8 @@ async def funding_update(request: Request, funding_id: int):
     try:
         sdb.update_funding(funding_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#funding", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#funding", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#funding", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#funding", status_code=303)
 
 
 @app.post("/funding/{funding_id}/delete")
@@ -1432,7 +1453,7 @@ def funding_delete(request: Request, funding_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Funding component not found")
     sdb.delete_funding(funding_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#funding", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#funding", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/deadlines/add")
@@ -1445,8 +1466,8 @@ async def scholarship_deadline_add(request: Request, scholarship_id: str):
     try:
         sdb.add_deadline(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#deadlines", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/deadlines/{deadline_id}/update")
@@ -1462,8 +1483,8 @@ async def scholarship_deadline_update(request: Request, deadline_id: int):
     try:
         sdb.update_deadline(deadline_id, data, scholarship_id=sid)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/deadlines/{deadline_id}/delete")
@@ -1475,8 +1496,8 @@ def scholarship_deadline_delete(request: Request, deadline_id: int):
     try:
         sdb.delete_deadline(deadline_id)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/documents/add")
@@ -1487,8 +1508,8 @@ async def scholarship_document_add(request: Request, scholarship_id: str):
     try:
         sdb.add_document(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#documents", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#documents", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#documents", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/toggle")
@@ -1498,7 +1519,7 @@ def scholarship_document_toggle(request: Request, doc_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Document not found")
     sdb.toggle_document(doc_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/update")
@@ -1512,8 +1533,8 @@ async def scholarship_document_update(request: Request, doc_id: int):
     try:
         sdb.update_document(doc_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#documents", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#documents", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/delete")
@@ -1523,7 +1544,7 @@ def scholarship_document_delete(request: Request, doc_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Document not found")
     sdb.delete_document(doc_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/add")
@@ -1537,8 +1558,8 @@ async def scholarship_professor_add(request: Request, scholarship_id: str):
     try:
         sdb.add_scholarship_professor(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#professors", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#professors", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/{professor_id}/update")
@@ -1551,15 +1572,15 @@ async def scholarship_professor_update(request: Request, scholarship_id: str, pr
     try:
         sdb.update_scholarship_professor(scholarship_id, professor_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#professors", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#professors", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/{professor_id}/remove")
 def scholarship_professor_remove(request: Request, scholarship_id: str, professor_id: str):
     _local_only(request)
     sdb.remove_scholarship_professor(scholarship_id, professor_id)
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.get("/scholarship-links", response_class=HTMLResponse)
@@ -1617,7 +1638,7 @@ async def internship_create(request: Request):
     token = sdb._s(form.get("submission_token"))
     prior = _prior_submission(token)
     if prior and prior[0] == "internship":
-        return RedirectResponse(f"/internships/{quote(prior[1])}?saved=1", status_code=303)
+        return RedirectResponse(f"/internships/{_path_seg(prior[1])}?saved=1", status_code=303)
     try:
         iid = sdb.create_internship(data)
     except sdb.ValidationError as exc:
@@ -1626,7 +1647,7 @@ async def internship_create(request: Request):
             "submission_token": token or _new_submission_token(),
         }, status_code=400)
     _remember_submission(token, "internship", iid)
-    return RedirectResponse(f"/internships/{quote(iid)}?saved=1", status_code=303)
+    return RedirectResponse(f"/internships/{_path_seg(iid)}?saved=1", status_code=303)
 
 
 @app.get("/internships/{internship_id}", response_class=HTMLResponse)
@@ -1653,8 +1674,8 @@ async def internship_update(request: Request, internship_id: str):
     try:
         sdb.update_internship(internship_id, data, expected_version=token_version)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/internships/{quote(internship_id)}", str(exc))
-    return RedirectResponse(f"/internships/{quote(internship_id)}?saved=1", status_code=303)
+        return _error_redirect(f"/internships/{_path_seg(internship_id)}", str(exc))
+    return RedirectResponse(f"/internships/{_path_seg(internship_id)}?saved=1", status_code=303)
 
 
 @app.post("/internships/{internship_id}/archive")
@@ -1801,7 +1822,7 @@ def discovery_queue_bulk_action(request: Request, action: str = Form(...), note:
     if not res.get("ok"):
         detail = "; ".join(res.get("errors") or ["Bulk action failed"])
         return _error_redirect("/discovery/queue", f"{summary} ({detail})")
-    return RedirectResponse(f"/discovery/queue?ran={quote(summary)}", status_code=303)
+    return RedirectResponse(f"/discovery/queue?ran={_path_seg(summary)}", status_code=303)
 
 
 @app.get("/discovery/sources", response_class=HTMLResponse)
@@ -1868,7 +1889,7 @@ async def discovery_source_add(request: Request):
     ok, msg = await anyio.to_thread.run_sync(_add_sync)
     if not ok:
         return _error_redirect("/discovery/sources", msg)
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/delete")
@@ -1881,7 +1902,7 @@ def discovery_source_delete(request: Request, source_id: str):
         conn.close()
     if not ok:
         return _error_redirect("/discovery/sources", msg)
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/update")
@@ -1951,7 +1972,7 @@ def _run_discovery_redirect(source_id: str, query: str, limit: str, track: str) 
             msg = f"{source_id}: {st.get('candidates', 0)} candidates (new {st.get('inserted', 0)}, flagged {st.get('flagged', 0)}, track={st.get('track_filter', 'both')})"
         else:
             msg = f"{source_id} {r['status']}: {r.get('error', '')}"
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/run")

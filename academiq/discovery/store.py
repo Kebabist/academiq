@@ -262,15 +262,22 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
     if not src.get("is_custom"):
         return False, "Built-in registry sources cannot be deleted; disable the source instead."
     try:
-        cand_ids = [
-            r[0] for r in conn.execute(
-                "SELECT id FROM discovery_candidates WHERE source_id=?", (source_id,)
-            ).fetchall()
-        ]
-        if cand_ids:
-            ph = ",".join("?" for _ in cand_ids)
-            conn.execute(f"DELETE FROM discovery_claims WHERE candidate_id IN ({ph})", cand_ids)
-            conn.execute(f"DELETE FROM discovery_review_history WHERE candidate_id IN ({ph})", cand_ids)
+        conn.execute(
+            "DELETE FROM discovery_claims WHERE candidate_id IN "
+            "(SELECT id FROM discovery_candidates WHERE source_id=?)",
+            (source_id,),
+        )
+        conn.execute(
+            "DELETE FROM discovery_review_history WHERE candidate_id IN "
+            "(SELECT id FROM discovery_candidates WHERE source_id=?)",
+            (source_id,),
+        )
+        # Clear cross-source duplicate_of pointers referencing rows about to be removed.
+        conn.execute(
+            "UPDATE discovery_candidates SET duplicate_of=NULL WHERE duplicate_of IN "
+            "(SELECT id FROM discovery_candidates WHERE source_id=?)",
+            (source_id,),
+        )
         conn.execute("DELETE FROM discovery_candidates WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_source_documents WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_runs WHERE source_id=?", (source_id,))

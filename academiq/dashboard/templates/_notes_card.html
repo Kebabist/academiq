@@ -1,7 +1,7 @@
 {% from "_macros.html" import card with context %}
 <div id="notes-card">
  {% call card("Notes", "updated " ~ (p.updated_at|local_ts if p.updated_at else '-')) %}
- <form hx-post="/professor/{{ p.id }}/notes" hx-target="#notes-card" hx-swap="outerHTML">
+ <form hx-post="/professor/{{ p.id|path_seg }}/notes" hx-target="#notes-card" hx-swap="outerHTML">
  <textarea name="notes" aria-label="Professor notes" rows="4"
  class="w-full rounded-lg bg-surface2 border border-line p-2.5 text-sm
  focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent"

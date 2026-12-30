@@ -1048,3 +1048,232 @@ class StageCHttpExportsCliAndPerfTests(_TempDbCase):
         self.assertFalse(non_demo.exists())
         self.assertFalse(stale_wal.exists())
         self.assertTrue((self.dir / "nondemo_rc.sqlite.pre-reset").is_file())
+
+
+class ResidualFindingsClosureTests(_TempDbCase):
+    def test_p1_15_path_seg_encoding_and_redirect_safety(self) -> None:
+        from urllib.parse import quote
+        c = TestClient(appmod.app, headers={"Origin": "http://testserver"})
+        # Filter encodes reserved chars and Unicode, preserves empty -> ""
+        for raw, expected in (
+            ("", ""),
+            ("a b", "a%20b"),
+            ("café", "caf%C3%A9"),
+            ("a%b", "a%25b"),
+            ("a?b", "a%3Fb"),
+            ("a#b", "a%23b"),
+            ("a/b", "a%2Fb"),
+        ):
+            self.assertEqual(appmod._path_seg(raw), expected)
+
+        # End-to-end route round-trip for spaces, Unicode, %, ?, #
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            for pid, name in (
+                ("prof space%1?q#h", "Prof Reserved"),
+                ("prof-café-東京", "Prof Unicode"),
+            ):
+                conn.execute(
+                    "INSERT INTO professors (id, professor, university, location_country, status) "
+                    "VALUES (?, ?, 'Enc Uni', 'United States', 'not_contacted')",
+                    (pid, name),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        for pid, expected_name in (
+            ("prof space%1?q#h", "Prof Reserved"),
+            ("prof-café-東京", "Prof Unicode"),
+        ):
+            enc = quote(pid, safe="")
+            r = c.get(f"/professor/{enc}")
+            self.assertEqual(r.status_code, 200, (pid, enc, r.status_code))
+            self.assertIn(expected_name, r.text)
+            # Templates must emit encoded hrefs (not raw unencoded spaces/hashes/questions)
+            lst = c.get("/professors")
+            self.assertIn(f'/professor/{enc}"', lst.text)
+            sr = c.get(f"/search?q={quote(expected_name, safe='')}")
+            self.assertIn(f'/professor/{enc}"', sr.text)
+
+        # Starlette decodes %2F prior to matching, so single-segment routes return 404 (not supported)
+        r_slash = c.get(f"/professor/{quote('a/b', safe='')}", headers={"Accept": "application/json"})
+        self.assertEqual(r_slash.status_code, 404)
+
+        # _error_redirect encodes query-parameter delimiters safely
+        redir = appmod._error_redirect("/scholarships/SCH-1#funding", "bad&val=1#x")
+        self.assertEqual(redir.headers["location"], "/scholarships/SCH-1?error=bad%26val%3D1%23x#funding")
+
+    def test_http_500_security_headers_and_generic_body(self) -> None:
+        from starlette.routing import Route
+
+        def boom(request):
+            raise RuntimeError("SECRET_INTERNAL_TRACE_MARKER")
+
+        route = Route("/__test_boom__", boom, methods=["GET"])
+        appmod.app.router.routes.append(route)
+        try:
+            c = TestClient(appmod.app, raise_server_exceptions=False)
+            r = c.get("/__test_boom__", headers={"Accept": "text/html"})
+            self.assertEqual(r.status_code, 500)
+            self.assertNotIn("SECRET_INTERNAL_TRACE_MARKER", r.text)
+            self.assertEqual(r.headers.get("x-content-type-options"), "nosniff")
+            self.assertEqual(r.headers.get("x-frame-options"), "DENY")
+            self.assertEqual(r.headers.get("referrer-policy"), "same-origin")
+            self.assertIn("default-src 'self'", r.headers.get("content-security-policy", ""))
+            r_json = c.get("/__test_boom__", headers={"Accept": "application/json"})
+            self.assertEqual(r_json.status_code, 500)
+            self.assertEqual(r_json.json(), {"detail": "Internal Server Error"})
+            self.assertEqual(r_json.headers.get("x-frame-options"), "DENY")
+        finally:
+            appmod.app.router.routes.remove(route)
+
+    def test_concurrent_duplicate_deadlines_prevented_inside_immediate_txn(self) -> None:
+        import concurrent.futures
+        from academiq.dashboard import scholarships_db as sdb
+
+        sid = sdb.create_scholarship({"name": "Conc Sch", "university": "Conc Uni", "country": "DE"})
+        payload = {"deadline_type": "Scholarship application", "deadline_date": "2027-06-01"}
+
+        def attempt(_):
+            try:
+                return ("ok", sdb.add_deadline(sid, payload))
+            except sdb.ValidationError as exc:
+                return ("dup", str(exc))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, range(2)))
+        statuses = sorted(r[0] for r in results)
+        self.assertEqual(statuses, ["dup", "ok"], results)
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM program_deadlines WHERE scholarship_id=?", (sid,)
+            ).fetchone()[0]
+            self.assertEqual(cnt, 1)
+        finally:
+            conn.close()
+
+    def test_delete_custom_source_subquery_and_cross_source_duplicate_cleanup(self) -> None:
+        from academiq.discovery import store as dstore
+
+        conn = dstore.connect(self.db_path)
+        try:
+            ok, err = dstore.add_custom_source(
+                conn, source_id="cust_del_src", organization="Del Org",
+                urls=["https://del.example.org/list"], connector="official_page",
+                entity_types="scholarship", resolve_dns=False,
+            )
+            self.assertTrue(ok, err)
+            run_del = dstore.start_run(conn, "cust_del_src", "official_page", "q", "manual", "both")
+            cid_del = conn.execute(
+                "INSERT INTO discovery_candidates (source_id, run_id, entity_type, name, url, dedup_key, review_status) "
+                "VALUES ('cust_del_src', ?, 'scholarship', 'Del Cand', 'https://del.example.org/1', 'd-1', 'pending')",
+                (run_del,),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO discovery_claims (candidate_id, field_name, claim_text, source_url) "
+                "VALUES (?, 'funding', 'Stipend', 'https://del.example.org/1')",
+                (cid_del,),
+            )
+            conn.execute(
+                "INSERT INTO discovery_review_history (candidate_id, action, reviewer, at) "
+                "VALUES (?, 'edit', 'test', '2026-12-30T00:00:00Z')",
+                (cid_del,),
+            )
+            conn.execute(
+                "INSERT INTO discovery_source_documents (source_id, url, fetched_at) "
+                "VALUES ('cust_del_src', 'https://del.example.org/1', '2026-12-30T00:00:00Z')"
+            )
+            run_keep = dstore.start_run(conn, "ror", "ror_api", "q", "manual", "both")
+            cid_keep = conn.execute(
+                "INSERT INTO discovery_candidates (source_id, run_id, entity_type, name, url, dedup_key, duplicate_of, review_status) "
+                "VALUES ('ror', ?, 'scholarship', 'Keep Cand', 'https://keep.example.org/1', 'k-1', ?, 'pending')",
+                (run_keep, cid_del),
+            ).lastrowid
+            conn.commit()
+
+            ok_rm, msg_rm = dstore.delete_custom_source(conn, "cust_del_src")
+            self.assertTrue(ok_rm, msg_rm)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_candidates WHERE source_id='cust_del_src'").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_claims WHERE candidate_id=?", (cid_del,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_review_history WHERE candidate_id=?", (cid_del,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_source_documents WHERE source_id='cust_del_src'").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_runs WHERE source_id='cust_del_src'").fetchone()[0], 0)
+            kept = conn.execute("SELECT duplicate_of FROM discovery_candidates WHERE id=?", (cid_keep,)).fetchone()
+            self.assertIsNotNone(kept)
+            self.assertIsNone(kept["duplicate_of"])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_runs WHERE id=?", (run_keep,)).fetchone()[0], 1)
+        finally:
+            conn.close()
+
+    def test_export_all_rolls_back_existing_dir_on_midway_failure(self) -> None:
+        from pathlib import Path
+        from unittest import mock
+        from academiq import scholarships_export as sexp
+        from academiq.dashboard import scholarships_db as sdb
+
+        sdb.create_scholarship({"name": "Old Export Sch", "university": "U1", "country": "DE"})
+        out = self.dir / "export_atomic"
+        sexp.export_all(self.db_path, out)
+        old_json = (out / "funding_database.json").read_text(encoding="utf-8")
+        sentinel = out / "keep_unrelated.txt"
+        sentinel.write_text("do not delete", encoding="utf-8")
+
+        sdb.create_scholarship({"name": "New Export Sch", "university": "U2", "country": "FR"})
+        real_replace = Path.replace
+        calls = {"dst_count": 0}
+
+        def flaky_replace(self_p: Path, target: Path):
+            if target.parent == out and self_p.parent != out:
+                calls["dst_count"] += 1
+                if calls["dst_count"] == 3:
+                    raise OSError("simulated disk failure mid-export")
+            return real_replace(self_p, target)
+
+        with mock.patch.object(Path, "replace", flaky_replace):
+            with self.assertRaises(OSError):
+                sexp.export_all(self.db_path, out)
+
+        # Original export files and unrelated file are completely preserved
+        self.assertEqual((out / "funding_database.json").read_text(encoding="utf-8"), old_json)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "do not delete")
+
+    def test_gmail_token_only_deps_do_not_require_oauthlib(self) -> None:
+        import sys
+        import types
+        from unittest import mock
+        from academiq.gmail import client as gclient
+
+        fake_google = types.ModuleType("google")
+        fake_oauth2 = types.ModuleType("google.oauth2")
+        fake_creds = types.ModuleType("google.oauth2.credentials")
+        fake_creds.Credentials = object
+        fake_auth = types.ModuleType("google.auth")
+        fake_transport = types.ModuleType("google.auth.transport")
+        fake_req = types.ModuleType("google.auth.transport.requests")
+        fake_req.Request = object
+        fake_api = types.ModuleType("googleapiclient")
+        fake_disc = types.ModuleType("googleapiclient.discovery")
+        fake_disc.build = lambda *a, **kw: None
+
+        mods = {
+            "google": fake_google,
+            "google.oauth2": fake_oauth2,
+            "google.oauth2.credentials": fake_creds,
+            "google.auth": fake_auth,
+            "google.auth.transport": fake_transport,
+            "google.auth.transport.requests": fake_req,
+            "googleapiclient": fake_api,
+            "googleapiclient.discovery": fake_disc,
+            "google_auth_oauthlib": None,
+            "google_auth_oauthlib.flow": None,
+        }
+        with mock.patch.dict(sys.modules, mods):
+            # Token-only Gmail operations succeed without google_auth_oauthlib
+            gclient._require_google_libs()
+            # Interactive OAuth setup still requires google_auth_oauthlib and raises GmailUnavailable
+            with self.assertRaises(gclient.GmailUnavailable):
+                gclient._require_oauth_libs()
+            with self.assertRaises(gclient.GmailUnavailable):
+                gclient.run_oauth_flow(self.dir / "client_secret.json")

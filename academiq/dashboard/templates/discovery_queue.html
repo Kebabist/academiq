@@ -132,13 +132,28 @@
 (function () {
  var mobileQuery = window.matchMedia("(max-width: 767px)");
  var lastMobile = null;
- function updateSelectedCount() {
+ function updateSelectionUI() {
+  var mobile = mobileQuery.matches;
+  var activeInputs = Array.from(
+   document.querySelectorAll((mobile ? ".view-mobile" : ".view-desktop") + " input[name='candidate_ids']:not(:disabled)")
+  );
+  var checkedCount = activeInputs.filter(function (el) { return el.checked; }).length;
   var badge = document.getElementById("bulk-selected-count");
-  if (!badge) return;
-  var n = document.querySelectorAll("input[name='candidate_ids']:not(:disabled):checked").length;
-  badge.textContent = n + " selected";
+  if (badge) badge.textContent = checkedCount + " selected";
+  var allChecked = activeInputs.length > 0 && checkedCount === activeInputs.length;
+  var someChecked = checkedCount > 0 && checkedCount < activeInputs.length;
+  var saDesk = document.getElementById("select-all-desktop");
+  var saMob = document.getElementById("select-all-mobile");
+  if (saDesk) {
+   saDesk.checked = !mobile && allChecked;
+   saDesk.indeterminate = !mobile && someChecked;
+  }
+  if (saMob) {
+   saMob.checked = mobile && allChecked;
+   saMob.indeterminate = mobile && someChecked;
+  }
  }
- window._updateSelectedCount = updateSelectedCount;
+ window._updateSelectedCount = updateSelectionUI;
  function syncCandidateInputs() {
   var mobile = mobileQuery.matches;
   var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
@@ -159,17 +174,11 @@
   }
   mobileInputs.forEach(function (mobileInput) { mobileInput.disabled = !mobile; });
   desktopInputs.forEach(function (desktopInput) { desktopInput.disabled = mobile; });
-  var activeInputs = Array.from(mobile ? mobileInputs : desktopInputs);
-  var allChecked = activeInputs.length > 0 && activeInputs.every(function (el) { return el.checked; });
-  var saDesk = document.getElementById("select-all-desktop");
-  var saMob = document.getElementById("select-all-mobile");
-  if (saDesk) saDesk.checked = !mobile && allChecked;
-  if (saMob) saMob.checked = mobile && allChecked;
   lastMobile = mobile;
-  updateSelectedCount();
+  updateSelectionUI();
  }
  document.addEventListener("change", function (e) {
-  if (e.target && e.target.name === "candidate_ids") updateSelectedCount();
+  if (e.target && e.target.name === "candidate_ids") updateSelectionUI();
  });
  syncCandidateInputs();
  if (typeof mobileQuery.addEventListener === "function") {

@@ -24,7 +24,7 @@
  <ul class="divide-y divide-line -m-4">
  {% for p in results.professors[:10] %}
  <li class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-surface2/50">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  <div class="flex items-center gap-2 text-xs text-muted">
  <span>{{ p.university }}</span>{{ status_badge(p.status) }}{{ score_chip(p.final_score_phd) }}
  </div>

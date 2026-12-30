@@ -98,7 +98,7 @@
  {% for p in c.professors %}
  <tr class="border-b border-line hover:bg-surface2/50">
  <td class="px-4 py-2">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  <span class="block text-xs text-muted truncate max-w-[14rem]">{{ p.university }}</span>
  </td>
  <td class="px-4 py-2">{{ rec_badge(p.phd_recommendation) }} {{ score_chip(p.final_score_phd) }}</td>

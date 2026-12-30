@@ -9,8 +9,8 @@
 {{ page_header("Positions", total ~ " position(s) from mailing lists & digests") }}
 
 <form method="get" action="/positions" class="flex flex-wrap items-center gap-2 mb-4">
- <input type="search" name="search" aria-label="Search positions" value="{{ qp.get('search', '') }}" placeholder="Search title / institution / professor&hellip;" autocomplete="off"
- class="w-full sm:w-60 h-9 px-3 rounded-lg bg-surface border border-line text-sm placeholder-muted
+ <input type="search" name="search" aria-label="Search positions" value="{{ qp.get('search', '') }}" placeholder="Search title, org, professor" autocomplete="off"
+ class="w-full sm:w-64 h-9 px-3 rounded-lg bg-surface border border-line text-sm placeholder-muted
  focus:outline-none focus:ring-2 focus:ring-accent/50">
  <select name="track" aria-label="Track" class="{{ sel_classes }}">
  <option value="">All tracks</option>

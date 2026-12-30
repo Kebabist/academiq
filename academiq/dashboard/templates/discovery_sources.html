@@ -102,7 +102,7 @@
  {% if s.last_failure_at %}<div class="text-xs pd-danger mt-1 break-words">Last failure: {{ s.last_failure_at }} - {{ s.last_error }}</div>{% endif %}
  </div>
  <div class="flex flex-wrap items-center gap-2">
- <form method="post" action="/discovery/sources/{{ s.id }}/run" class="flex items-center gap-2">
+ <form method="post" action="/discovery/sources/{{ s.id|path_seg }}/run" class="flex items-center gap-2">
  <select name="track" aria-label="Degree track for {{ s.id }}" class="h-8 px-2 rounded-lg bg-surface2/50 border border-line text-xs">
  <option value="both">Both</option>
  <option value="masters">MSc</option>
@@ -111,13 +111,13 @@
  <button type="submit" class="pd-btn pd-btn-primary pd-btn-sm">Collect now</button>
  </form>
  {% if s.is_custom %}
- <form method="post" action="/discovery/sources/{{ s.id }}/delete" data-confirm="Delete custom source {{ s.id }}?" onsubmit="return confirm(this.dataset.confirm);">
+ <form method="post" action="/discovery/sources/{{ s.id|path_seg }}/delete" data-confirm="Delete custom source {{ s.id }}?" onsubmit="return confirm(this.dataset.confirm);">
  <button type="submit" class="pd-btn pd-btn-danger pd-btn-sm">Delete</button>
  </form>
  {% endif %}
  </div>
  </div>
- <form method="post" action="/discovery/sources/{{ s.id }}/update" class="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end border-t border-line pt-3">
+ <form method="post" action="/discovery/sources/{{ s.id|path_seg }}/update" class="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end border-t border-line pt-3">
  <label class="text-xs text-muted">Enabled
  <span class="flex items-center gap-2 mt-1"><input type="hidden" name="enabled" value="0"><input type="checkbox" name="enabled" value="1" aria-label="Active" {{ 'checked' if s.enabled }} class="rounded border-line"> active</span>
  </label>

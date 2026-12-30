@@ -875,18 +875,18 @@ def _clean_deadline_data(data: dict[str, Any]) -> dict[str, str]:
 def add_deadline(scholarship_id: str, data: dict[str, Any]) -> int:
     clean = _clean_deadline_data(data)
     with _conn() as conn:
-        row = conn.execute("SELECT * FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone()
-        if not row:
-            raise ValidationError("Scholarship not found.")
-        dup = conn.execute(
-            """SELECT 1 FROM program_deadlines
-               WHERE scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
-                 AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
-            (scholarship_id, clean["deadline_date"], clean["deadline_type"],
-             clean["deadline_time"], clean["deadline_timezone"])).fetchone()
-        if dup:
-            raise ValidationError("An identical deadline already exists for this scholarship.")
         with db.transaction(conn) as t:
+            row = t.execute("SELECT * FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone()
+            if not row:
+                raise ValidationError("Scholarship not found.")
+            dup = t.execute(
+                """SELECT 1 FROM program_deadlines
+                   WHERE scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
+                     AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
+                (scholarship_id, clean["deadline_date"], clean["deadline_type"],
+                 clean["deadline_time"], clean["deadline_timezone"])).fetchone()
+            if dup:
+                raise ValidationError("An identical deadline already exists for this scholarship.")
             pid = _ensure_program(t, dict(row))
             cur = t.execute(
                 """INSERT INTO program_deadlines
@@ -910,28 +910,28 @@ def add_deadline(scholarship_id: str, data: dict[str, Any]) -> int:
 def update_deadline(deadline_id: int, data: dict[str, Any], *, scholarship_id: str | None = None) -> bool:
     clean = _clean_deadline_data(data)
     with _conn() as conn:
-        old = conn.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
-        if not old:
-            return False
-        old = dict(old)
-        if old.get("scholarship_id") is None:
-            raise ValidationError("Only scholarship deadlines can be edited here.")
-        if scholarship_id and old["scholarship_id"] != scholarship_id:
-            raise ValidationError("Deadline does not belong to this scholarship.")
-        dup = conn.execute(
-            """SELECT 1 FROM program_deadlines
-               WHERE id != ? AND scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
-                 AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
-            (deadline_id, old["scholarship_id"], clean["deadline_date"], clean["deadline_type"],
-             clean["deadline_time"], clean["deadline_timezone"]),
-        ).fetchone()
-        if dup:
-            raise ValidationError("An identical deadline already exists for this scholarship.")
-        changes = {k: v for k, v in clean.items() if _s(old.get(k)) != _s(v)}
-        if not changes:
-            return True
-        cols = list(changes.keys())
         with db.transaction(conn) as t:
+            old = t.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
+            if not old:
+                return False
+            old = dict(old)
+            if old.get("scholarship_id") is None:
+                raise ValidationError("Only scholarship deadlines can be edited here.")
+            if scholarship_id and old["scholarship_id"] != scholarship_id:
+                raise ValidationError("Deadline does not belong to this scholarship.")
+            dup = t.execute(
+                """SELECT 1 FROM program_deadlines
+                   WHERE id != ? AND scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
+                     AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
+                (deadline_id, old["scholarship_id"], clean["deadline_date"], clean["deadline_type"],
+                 clean["deadline_time"], clean["deadline_timezone"]),
+            ).fetchone()
+            if dup:
+                raise ValidationError("An identical deadline already exists for this scholarship.")
+            changes = {k: v for k, v in clean.items() if _s(old.get(k)) != _s(v)}
+            if not changes:
+                return True
+            cols = list(changes.keys())
             t.execute(f"UPDATE program_deadlines SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
                       [changes[c] for c in cols] + [deadline_id])
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",

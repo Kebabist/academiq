@@ -32,10 +32,19 @@ def _require_google_libs():
         from googleapiclient.discovery import build  # noqa: F401
         from google.oauth2.credentials import Credentials  # noqa: F401
         from google.auth.transport.requests import Request  # noqa: F401
-        from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: F401
     except ImportError as e:
         raise GmailUnavailable(
             "Google libraries not installed. Run: pip install academiq[gmail]"
+        ) from e
+
+
+def _require_oauth_libs():
+    _require_google_libs()
+    try:
+        from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: F401
+    except ImportError as e:
+        raise GmailUnavailable(
+            "Google OAuth setup libraries not installed. Run: pip install academiq[gmail]"
         ) from e
 
 
@@ -182,7 +191,7 @@ def create_draft(service, to: str, subject: str, body: str) -> str:
 def run_oauth_flow(client_secret_path: str | Path,
                    token_path: str | Path | None = None) -> Path:
     """Interactive OAuth consent flow. Saves token JSON and returns its path."""
-    _require_google_libs()
+    _require_oauth_libs()
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     flow = InstalledAppFlow.from_client_secrets_file(

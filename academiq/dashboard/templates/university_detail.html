@@ -55,7 +55,7 @@
  {% for p in u.professors %}
  <tr class="border-b border-line hover:bg-surface2/50">
  <td class="px-4 py-2">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" aria-label="Email {{ p.professor }}" class="inline-flex align-middle text-muted hover:text-accent ml-1.5">{{ icon('mail', 'pd-icon-sm') }}</a>{% endif %}{% endif %}
  </td>
  <td class="px-4 py-2">{{ rec_badge(p.phd_recommendation) }}</td>

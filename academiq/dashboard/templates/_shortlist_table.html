@@ -19,7 +19,7 @@
  <tr class="border-b border-line hover:bg-surface2/50">
  <td class="px-4 py-2 text-muted tabular-nums">{{ loop.index }}</td>
  <td class="px-4 py-2">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  <div class="flex items-center gap-1 mt-1">
  <span class="text-[0.65rem] text-muted" aria-hidden="true">PhD</span><span class="sr-only">PhD score</span>{{ score_chip(p.final_score_phd) }}
  <span class="text-[0.65rem] text-muted ml-1" aria-hidden="true">MS</span><span class="sr-only">Masters score</span>{{ score_chip(p.final_score_masters) }}
@@ -37,7 +37,7 @@
  {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" aria-label="Email {{ p.professor }}" class="pd-icon-btn w-8 h-8 text-accent hover:text-accent">{{ icon('mail', 'pd-icon') }}</a>{% else %}-{% endif %}{% else %}-{% endif %}
  </td>
  <td class="px-4 py-2 text-right">
- <form hx-post="/professor/{{ p.id }}/mark-contacted" hx-target="#shortlist-region" hx-swap="outerHTML"
+ <form hx-post="/professor/{{ p.id|path_seg }}/mark-contacted" hx-target="#shortlist-region" hx-swap="outerHTML"
  hx-confirm="Mark {{ p.professor }} as contacted?"
  class="inline">
  <input type="hidden" name="track" value="{{ track }}">
