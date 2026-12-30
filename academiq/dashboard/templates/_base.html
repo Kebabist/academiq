@@ -26,9 +26,9 @@
  <a class="skip-link" href="#main-content">Skip to main content</a>
  <div id="htmx-indicator" class="htmx-indicator fixed top-0 left-0 right-0 h-0.5 bg-accent z-[60]"></div>
  <div id="htmx-error-banner" hidden role="alert"
-  class="fixed bottom-4 right-4 z-[70] max-w-sm rounded-xl border border-[rgb(var(--pd-danger)/0.4)] bg-surface px-4 py-3 text-sm pd-danger shadow-lg flex items-start gap-2">
+  class="hidden fixed bottom-4 right-4 z-[70] max-w-sm rounded-xl border border-[rgb(var(--pd-danger)/0.4)] bg-surface px-4 py-3 text-sm pd-danger shadow-lg flex items-start gap-2">
   <span id="htmx-error-text" class="flex-1">Request failed.</span>
-  <button type="button" onclick="this.parentElement.hidden = true" aria-label="Dismiss error" class="text-muted hover:text-ink px-1">&times;</button>
+  <button type="button" onclick="var b=this.parentElement; b.hidden=true; b.classList.add('hidden');" aria-label="Dismiss error" class="text-muted hover:text-ink px-1">&times;</button>
  </div>
 
  {% set nav_groups = [
@@ -166,7 +166,7 @@
   const box = document.getElementById('htmx-error-banner');
   const txt = document.getElementById('htmx-error-text');
   if (txt) txt.textContent = msg || 'Request failed. Please try again.';
-  if (box) box.hidden = false;
+  if (box) { box.hidden = false; box.classList.remove('hidden'); }
  }
  async function postHiddenSettings(body) {
   try {

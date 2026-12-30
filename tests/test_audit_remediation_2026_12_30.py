@@ -788,6 +788,7 @@ class StageBAccessibilityAndUiTests(_TempDbCase):
         tw = (pathlib.Path(__file__).resolve().parents[1] / "academiq/dashboard/static/tailwind-input.css").read_text(encoding="utf-8")
         self.assertIn("--c-border-control", tw)
         self.assertIn(".hover\\:pd-danger:hover", css)
+        self.assertIn("[hidden] { display: none !important; }", css)
         # P2-22: System Integrity tooltip removed, global search includes scholarships
         self.assertNotIn("System Integrity", c.get("/scholarships").text)
         sr = c.get("/search?q=Aurora")

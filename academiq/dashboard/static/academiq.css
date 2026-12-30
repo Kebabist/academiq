@@ -58,6 +58,7 @@ main h3 { font-size: 0.98rem; line-height: 1.35; }
 .dark .pd-ok { color: #8fd3bd; }
 .hover\:pd-danger:hover { color: rgb(var(--pd-danger)); }
 .dark .hover\:pd-danger:hover { color: #f0a29e; }
+[hidden] { display: none !important; }
 
 /* Focus: visible on every interactive control, never removed. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
