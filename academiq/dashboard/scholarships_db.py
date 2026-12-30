@@ -918,6 +918,15 @@ def update_deadline(deadline_id: int, data: dict[str, Any], *, scholarship_id: s
             raise ValidationError("Only scholarship deadlines can be edited here.")
         if scholarship_id and old["scholarship_id"] != scholarship_id:
             raise ValidationError("Deadline does not belong to this scholarship.")
+        dup = conn.execute(
+            """SELECT 1 FROM program_deadlines
+               WHERE id != ? AND scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
+                 AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
+            (deadline_id, old["scholarship_id"], clean["deadline_date"], clean["deadline_type"],
+             clean["deadline_time"], clean["deadline_timezone"]),
+        ).fetchone()
+        if dup:
+            raise ValidationError("An identical deadline already exists for this scholarship.")
         changes = {k: v for k, v in clean.items() if _s(old.get(k)) != _s(v)}
         if not changes:
             return True
@@ -959,6 +968,9 @@ def add_document(scholarship_id: str, data: dict[str, Any]) -> int:
     name = _s(data.get("name"))
     if not name:
         raise ValidationError("Document name is required.")
+    sub_status = _s(data.get("submission_status")) or "not_started"
+    if sub_status not in DOCUMENT_SUBMISSION_STATUSES:
+        raise ValidationError(f"Invalid submission status: {sub_status!r}.")
     now = _now()
     with _conn() as conn:
         if not conn.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
@@ -978,7 +990,7 @@ def add_document(scholarship_id: str, data: dict[str, Any]) -> int:
                     sort_order, created_at, updated_at)
                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)""",
                 (scholarship_id, name, _s(data.get("doc_type")),
-                 _s(data.get("notes")), _s(data.get("submission_status")) or "not_started",
+                 _s(data.get("notes")), sub_status,
                  order, now, now))
             new_id = cur.lastrowid
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",

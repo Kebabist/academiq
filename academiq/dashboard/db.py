@@ -123,7 +123,7 @@ def connect() -> sqlite3.Connection:
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection, *, immediate: bool = False):
+def transaction(conn: sqlite3.Connection, *, immediate: bool = True):
     """Explicit BEGIN[ IMMEDIATE]/COMMIT/ROLLBACK wrapper; never closes caller's conn."""
     try:
         conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
@@ -850,18 +850,25 @@ def is_favorite_university(name: str) -> bool:
 
 
 def toggle_favorite_university(name: str) -> bool:
-    """Add/remove a university (any stored name form) from favorites. Returns new state."""
+    """Add/remove a university (any stored name form) from favorites atomically."""
     norm = _normalize_university(name)
     if not norm:
         return False
-    favs = get_favorite_universities()
-    if norm in favs:
-        favs.remove(norm)
-        state = False
-    else:
-        favs.append(norm)
-        state = True
-    set_config_value(FAVORITES_KEY, ", ".join(favs))
+    with connect() as conn, transaction(conn, immediate=True) as t:
+        row = t.execute("SELECT value FROM config WHERE key = ?", (FAVORITES_KEY,)).fetchone()
+        raw = row[0] if row and row[0] else ""
+        favs = [s.strip() for s in raw.split(",") if s.strip()]
+        if norm in favs:
+            favs.remove(norm)
+            state = False
+        else:
+            favs.append(norm)
+            state = True
+        t.execute(
+            "INSERT INTO config(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (FAVORITES_KEY, ", ".join(favs)),
+        )
     return state
 
 

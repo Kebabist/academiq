@@ -328,3 +328,114 @@ class StageA2DataIntegrityAndMigrationsTests(_TempDbCase):
             self.assertGreaterEqual(hist_n, 1)
         finally:
             conn.close()
+
+
+class StageA3RecoveryAuditAndDemoSafetyTests(_TempDbCase):
+    def test_p1_10_demo_seed_idempotent_and_reset_refuses_non_demo(self) -> None:
+        # Calling seed_demo twice must not duplicate child rows
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            ev1 = conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0]
+            dl1 = conn.execute("SELECT COUNT(*) FROM program_deadlines").fetchone()[0]
+            is_demo = conn.execute("SELECT value FROM config WHERE key='is_demo'").fetchone()[0]
+            confs = {r[0] for r in conn.execute("SELECT DISTINCT deadline_date_confidence FROM program_deadlines").fetchall()}
+            stages = {r[0] for r in conn.execute("SELECT DISTINCT stage FROM evidence").fetchall()}
+        finally:
+            conn.close()
+        self.assertEqual(is_demo, "1")
+        self.assertEqual(confs, {"confirmed"})
+        self.assertEqual(stages, {"deep_reviewed"})
+        demo.seed_demo(self.db_path)
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            ev2 = conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0]
+            dl2 = conn.execute("SELECT COUNT(*) FROM program_deadlines").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual((ev1, dl1), (ev2, dl2))
+
+        # Non-demo DB refused unless force=True, and force=True saves .pre-reset
+        prod = self.dir / "prod.sqlite"
+        pconn = sqlite3.connect(str(prod))
+        try:
+            schema.create_all(pconn)
+            pconn.execute("INSERT INTO professors(id, professor, university) VALUES ('keep-me', 'Dr Keep', 'Keep U')")
+            pconn.commit()
+        finally:
+            pconn.close()
+        with self.assertRaises(RuntimeError):
+            demo.reset_db(prod)
+        self.assertTrue(prod.exists())
+        demo.reset_db(prod, force=True)
+        self.assertFalse(prod.exists())
+        self.assertTrue(prod.with_name("prod.sqlite.pre-reset").exists())
+
+        # Demo DB resets cleanly without force
+        demo.reset_db(self.db_path)
+        self.assertFalse(self.db_path.exists())
+
+    def test_p1_11_and_p2_18_restore_recovers_corrupt_and_validates_backup(self) -> None:
+        import gzip
+        from unittest import mock
+        from academiq import backup
+        from academiq.dashboard import db, scholarships_db as sdb
+
+        bk = backup.backup(self.db_path, dest_dir=self.dir / "bk", log=lambda *a: None)
+        corrupt = self.dir / "corrupt.sqlite"
+        corrupt.write_bytes(b"NOT A SQLITE DATABASE AT ALL")
+        corrupt.with_name("corrupt.sqlite-wal").write_bytes(b"stale wal")
+        backup.restore(bk, corrupt, force=False, log=lambda *a: None)
+        self.assertEqual(corrupt.with_name("corrupt.sqlite.pre-restore").read_bytes(), b"NOT A SQLITE DATABASE AT ALL")
+        self.assertTrue(corrupt.with_name("corrupt.sqlite.pre-restore-wal").exists())
+        self.assertFalse(corrupt.with_name("corrupt.sqlite-wal").exists())
+        conn = sqlite3.connect(str(corrupt))
+        try:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            conn.close()
+
+        # Non-Academiq SQLite rejected
+        other_db = self.dir / "other.sqlite"
+        oconn = sqlite3.connect(str(other_db))
+        try:
+            oconn.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY)")
+            oconn.commit()
+        finally:
+            oconn.close()
+        other_gz = self.dir / "other.sqlite.gz"
+        with open(other_db, "rb") as fin, gzip.open(other_gz, "wb") as fout:
+            fout.write(fin.read())
+        with self.assertRaises(ValueError):
+            backup.restore(other_gz, self.dir / "dest.sqlite", force=True, log=lambda *a: None)
+
+        # Decompressed size cap enforced
+        with mock.patch.object(backup, "_MAX_RESTORE_BYTES", 1024):
+            with self.assertRaises(ValueError):
+                backup.restore(bk, self.dir / "dest2.sqlite", force=True, log=lambda *a: None)
+
+        # Atomic favorite toggle, duplicate update_deadline check, doc submission_status validation
+        self.assertTrue(db.toggle_favorite_university("MIT"))
+        self.assertFalse(db.toggle_favorite_university("MIT"))
+        sid = sdb.create_scholarship({"name": "Dup Deadline Test"})
+        d1 = sdb.add_deadline(sid, {"deadline_type": "Scholarship application", "deadline_date": "2027-03-01"})
+        d2 = sdb.add_deadline(sid, {"deadline_type": "Scholarship application", "deadline_date": "2027-04-01"})
+        self.assertNotEqual(d1, d2)
+        with self.assertRaises(sdb.ValidationError):
+            sdb.update_deadline(d2, {"deadline_type": "Scholarship application", "deadline_date": "2027-03-01"})
+        with self.assertRaises(sdb.ValidationError):
+            sdb.add_document(sid, {"name": "CV", "submission_status": "bogus_state"})
+
+    def test_p2_13_audit_handles_hash_in_path_and_checks_integrity(self) -> None:
+        from academiq import audit
+        hash_dir = self.dir / "dir#1"
+        hash_dir.mkdir()
+        target = hash_dir / "db#copy.sqlite"
+        import shutil
+        shutil.copy2(self.db_path, target)
+        lines = audit.audit(target)
+        text = "\n".join(lines)
+        self.assertIn("integrity_check: ok", text)
+        self.assertIn("foreign_key_violations: 0", text)
+        self.assertIn("tables: university_programs=", text)
+        # Ensure no stray truncated file named 'db' was created in hash_dir
+        self.assertFalse((hash_dir / "db").exists())

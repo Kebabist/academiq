@@ -68,7 +68,11 @@ def cmd_demo(args):
     db_path = _db_arg(args)
     if args.reset:
         from .demo import reset_db
-        reset_db(db_path)
+        try:
+            reset_db(db_path, force=bool(getattr(args, "yes", False)))
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            sys.exit(2)
         print("Demo database wiped.")
         return
     from .demo import seed_demo
@@ -707,6 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_demo = sub.add_parser("demo", help="seed/reset demo data")
     p_demo.add_argument("--reset", action="store_true", help="wipe the database instead")
+    p_demo.add_argument("--yes", action="store_true", help="confirm reset on a database not marked as demo (saves .pre-reset copy)")
     p_demo.add_argument("--db", help="path to academiq.sqlite")
     p_demo.set_defaults(fn=cmd_demo)
 

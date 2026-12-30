@@ -156,13 +156,15 @@ def backup(db_path, dest_dir=None, keep: int = 14, log=print, encrypt: bool = Fa
     cleanup_stale_temp_dirs()
 
     stem = _unique_backup_stem(base)
-    # While encrypting, build the plaintext snapshot in a private temp dir so a kill or
-    # crash during gpg can never leave plaintext inside the backup destination.
-    plain_dir = Path(tempfile.mkdtemp(prefix="academiq-backup-")) if encrypt else base
-    plain_lock = _lock_dir(plain_dir) if encrypt else None
+    # Build plaintext snapshot and gzip archive in a private temp dir so crashes or gpg
+    # failures never leave partial/plaintext files in the backup destination.
+    plain_dir = Path(tempfile.mkdtemp(prefix="academiq-backup-"))
+    plain_lock = _lock_dir(plain_dir)
     raw = plain_dir / stem.name
-    out = raw.with_suffix(".sqlite.gz")
-    enc = base / out.with_suffix(out.suffix + ".gpg").name if encrypt else None
+    tmp_gz = raw.with_suffix(".sqlite.gz")
+    final_gz = base / tmp_gz.name
+    enc = base / tmp_gz.with_suffix(tmp_gz.suffix + ".gpg").name if encrypt else None
+    out = enc if encrypt else final_gz
     try:
         conn = sqlite3.connect(str(src))
         try:
@@ -175,7 +177,7 @@ def backup(db_path, dest_dir=None, keep: int = 14, log=print, encrypt: bool = Fa
         finally:
             conn.close()
 
-        with open(raw, "rb") as f_in, gzip.open(out, "wb") as f_out:
+        with open(raw, "rb") as f_in, gzip.open(tmp_gz, "wb") as f_out:
             shutil.copyfileobj(f_in, f_out)
         raw.unlink()
 
@@ -185,7 +187,7 @@ def backup(db_path, dest_dir=None, keep: int = 14, log=print, encrypt: bool = Fa
                 subprocess.run(
                     [gpg, "--batch", "--yes", "--pinentry-mode", "loopback",
                      "--passphrase-fd", "0",
-                     "--symmetric", "--output", str(enc), str(out)],
+                     "--symmetric", "--output", str(enc), str(tmp_gz)],
                     input=passphrase.encode(),
                     check=True,
                 )
@@ -197,17 +199,28 @@ def backup(db_path, dest_dir=None, keep: int = 14, log=print, encrypt: bool = Fa
                     enc.unlink()
                 raise
             out = enc
+        else:
+            staged_gz = base / f".{final_gz.name}.tmp"
+            try:
+                shutil.copy2(tmp_gz, staged_gz)
+                os.replace(staged_gz, final_gz)
+            except Exception:
+                with contextlib.suppress(OSError):
+                    staged_gz.unlink()
+                raise
+            out = final_gz
     except Exception:
+        with contextlib.suppress(OSError):
+            if raw.exists():
+                raw.unlink()
         if not encrypt:
             with contextlib.suppress(OSError):
-                raw.unlink()
-            with contextlib.suppress(OSError):
-                out.unlink()
+                if tmp_gz.exists():
+                    tmp_gz.unlink()
         raise
     finally:
-        if plain_dir != base:
-            _unlock_dir(plain_lock)
-            shutil.rmtree(plain_dir, ignore_errors=True)
+        _unlock_dir(plain_lock)
+        shutil.rmtree(plain_dir, ignore_errors=True)
 
     pattern = "academiq-*.sqlite.gz" if not encrypt else "academiq-*.sqlite.gz.gpg"
     backups = sorted(base.glob(pattern))
@@ -216,6 +229,65 @@ def backup(db_path, dest_dir=None, keep: int = 14, log=print, encrypt: bool = Fa
 
     log(f"Backup written: {out}")
     return out
+
+
+_MAX_RESTORE_BYTES = 512 * 1024 * 1024
+_REQUIRED_RESTORE_TABLES = {"professors", "university_programs", "program_deadlines", "config"}
+
+
+def _copy_safety_backup(db: Path, safety: Path, log) -> None:
+    safe_tmp = db.with_name(f".{db.name}.pre-restore.tmp")
+    # Preserve sidecar bytes before opening SQLite, because SQLite recovery can unlink stale WAL files on open/failure.
+    staged_sides: list[tuple[str, Path]] = []
+    try:
+        for suffix in ("-wal", "-shm"):
+            side = db.with_name(db.name + suffix)
+            if side.exists():
+                tmp_side = db.with_name(f".{db.name}.pre-restore{suffix}.tmp")
+                shutil.copy2(side, tmp_side)
+                staged_sides.append((suffix, tmp_side))
+        src_conn = sqlite3.connect(str(db), timeout=15.0)
+        try:
+            safe_conn = sqlite3.connect(str(safe_tmp))
+            try:
+                with safe_conn:
+                    src_conn.backup(safe_conn)
+            finally:
+                safe_conn.close()
+        finally:
+            src_conn.close()
+        os.replace(safe_tmp, safety)
+        for _, tmp_side in staged_sides:
+            with contextlib.suppress(OSError):
+                tmp_side.unlink()
+        log(f"Safety copy: {safety}")
+    except sqlite3.DatabaseError as exc:
+        # Only fall back to raw bytes for unreadable/corrupt DB files; propagate locks/IO/operational errors.
+        msg = str(exc).lower()
+        if isinstance(exc, sqlite3.OperationalError) or not any(
+            tok in msg for tok in ("not a database", "malformed", "corrupt")
+        ):
+            with contextlib.suppress(OSError):
+                safe_tmp.unlink()
+            for _, tmp_side in staged_sides:
+                with contextlib.suppress(OSError):
+                    tmp_side.unlink()
+            raise
+        with contextlib.suppress(OSError):
+            safe_tmp.unlink()
+        shutil.copy2(db, safe_tmp)
+        os.replace(safe_tmp, safety)
+        for suffix, tmp_side in staged_sides:
+            if tmp_side.exists():
+                os.replace(tmp_side, db.with_name(safety.name + suffix))
+        log(f"Safety copy (raw, source unreadable by SQLite: {exc}): {safety}")
+    except Exception:
+        with contextlib.suppress(OSError):
+            safe_tmp.unlink()
+        for _, tmp_side in staged_sides:
+            with contextlib.suppress(OSError):
+                tmp_side.unlink()
+        raise
 
 
 def restore(backup_path, db_path, *, force: bool = False, log=print) -> Path:
@@ -254,37 +326,37 @@ def restore(backup_path, db_path, *, force: bool = False, log=print) -> Path:
                 raise RuntimeError("gpg did not produce decrypted backup output")
             backup = gz
 
+        written = 0
         with gzip.open(backup, "rb") as f_in, open(raw, "wb") as f_out:
-            shutil.copyfileobj(f_in, f_out)
+            while True:
+                chunk = f_in.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > _MAX_RESTORE_BYTES:
+                    raise ValueError(f"Decompressed backup exceeds {_MAX_RESTORE_BYTES} byte safety limit")
+                f_out.write(chunk)
 
         conn = sqlite3.connect(str(raw))
         try:
             rows = conn.execute("PRAGMA integrity_check").fetchall()
             if rows != [("ok",)]:
                 raise ValueError("Backup failed integrity check")
+            tables = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            missing = sorted(_REQUIRED_RESTORE_TABLES - tables)
+            if missing:
+                raise ValueError(f"Backup is missing required Academiq tables: {', '.join(missing)}")
+            fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if fk_violations:
+                raise ValueError(f"Backup failed foreign key check ({len(fk_violations)} violation(s))")
         finally:
             conn.close()
 
         if db.exists() and not force:
             safety = db.with_name(db.name + ".pre-restore")
-            safe_tmp = db.with_name(f".{db.name}.pre-restore.tmp")
-            try:
-                src_conn = sqlite3.connect(str(db), timeout=15.0)
-                try:
-                    safe_conn = sqlite3.connect(str(safe_tmp))
-                    try:
-                        with safe_conn:
-                            src_conn.backup(safe_conn)
-                    finally:
-                        safe_conn.close()
-                finally:
-                    src_conn.close()
-                os.replace(safe_tmp, safety)
-            except Exception:
-                with contextlib.suppress(OSError):
-                    safe_tmp.unlink()
-                raise
-            log(f"Safety copy: {safety}")
+            _copy_safety_backup(db, safety, log)
 
         fd, staged_name = tempfile.mkstemp(prefix=f".{db.name}.restore-", dir=str(db.parent))
         staged = Path(staged_name)
@@ -292,11 +364,26 @@ def restore(backup_path, db_path, *, force: bool = False, log=print) -> Path:
             shutil.copyfileobj(src_f, dst_f)
             dst_f.flush()
             os.fsync(dst_f.fileno())
-        os.replace(staged, db)
-        staged = None
-        for side in (db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm")):
-            with contextlib.suppress(FileNotFoundError):
-                side.unlink()
+        moved_sidecars: list[tuple[Path, Path]] = []
+        try:
+            for suffix in ("-wal", "-shm"):
+                side = db.with_name(db.name + suffix)
+                if side.exists():
+                    parked = db.with_name(f".{db.name}.old{suffix}")
+                    os.replace(side, parked)
+                    moved_sidecars.append((side, parked))
+            os.replace(staged, db)
+            staged = None
+        except Exception:
+            for side, parked in moved_sidecars:
+                with contextlib.suppress(OSError):
+                    if parked.exists() and not side.exists():
+                        os.replace(parked, side)
+            raise
+        else:
+            for _, parked in moved_sidecars:
+                with contextlib.suppress(OSError):
+                    parked.unlink()
         log(f"Restored database: {db}")
         return db
     finally:

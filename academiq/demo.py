@@ -97,18 +97,21 @@ def seed_demo(db_path) -> dict:
                  "Demo masters note." if score >= 6 else None))
             # evidence + history + papers for a few
             if i % 3 == 0:
+                conn.execute("DELETE FROM evidence WHERE professor_id=? AND source_url LIKE 'https://example.edu/%'", (pid,))
                 for field_name, claim, src_type, quote in EVIDENCE:
                     conn.execute(
                         """INSERT INTO evidence(professor_id, stage, field_name,
                            claim, source_type, source_url, quote_or_paraphrase, fetched_at)
                            VALUES (?,?,?,?,?,?,?,?)""",
-                        (pid, "deep_review", field_name, claim, src_type,
+                        (pid, "deep_reviewed", field_name, claim, src_type,
                          f"https://example.edu/{field_name}", quote, now))
+                conn.execute("DELETE FROM status_history WHERE professor_id=? AND note LIKE 'Demo seed status (%'", (pid,))
                 conn.execute(
                     """INSERT INTO status_history(professor_id, at, status, note, confirmed)
                        VALUES (?,?,?, ?, 1)""",
                     (pid, now, status, f"Demo seed status ({status})"))
             if i % 4 == 0:
+                conn.execute("DELETE FROM paper_recommendations WHERE professor_id=? AND source_url='https://dblp.org'", (pid,))
                 for rank, (title, venue, year, note) in enumerate(PAPERS, 1):
                     conn.execute(
                         """INSERT INTO paper_recommendations
@@ -131,6 +134,8 @@ def seed_demo(db_path) -> dict:
                  "PhD in Computer Science",
                  "Full tuition waiver + stipend (demo data)",
                  "likely", "Student visa required; check embassy timelines (demo)."))
+            conn.execute("DELETE FROM program_deadlines WHERE university_program_id=? AND source_url='https://example.edu'",
+                         (f"demo-prog-{j}",))
             for k, (dtype, days_out, cycle, desc) in enumerate(DEADLINES):
                 conn.execute(
                     """INSERT INTO program_deadlines
@@ -139,7 +144,8 @@ def seed_demo(db_path) -> dict:
                        VALUES (?,?,?,?,?,?,?)""",
                     (f"demo-prog-{j}", dtype,
                      (today + datetime.timedelta(days=days_out + j)).isoformat(),
-                     "firm", cycle, desc, "https://example.edu"))
+                     "confirmed", cycle, desc, "https://example.edu"))
+        conn.execute("INSERT OR REPLACE INTO config(key, value) VALUES ('is_demo', '1')")
         counts["professors"] = len(DEMO_PROFESSORS)
         counts["universities"] = len(unis)
         conn.commit()
@@ -148,8 +154,42 @@ def seed_demo(db_path) -> dict:
         conn.close()
 
 
-def reset_db(db_path) -> None:
-    p = __import__("pathlib").Path(db_path)
+def _is_marked_demo(db_path) -> bool:
+    import pathlib
+    p = pathlib.Path(db_path)
+    if not p.exists() or p.stat().st_size == 0:
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(str(p), timeout=10)
+        row = conn.execute("SELECT value FROM config WHERE key='is_demo'").fetchone()
+        return bool(row and str(row[0]) == "1")
+    except sqlite3.Error:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def reset_db(db_path, *, force: bool = False) -> None:
+    import pathlib
+    import shutil
+    p = pathlib.Path(db_path)
+    if not p.exists():
+        return
+    is_demo = _is_marked_demo(p)
+    if not is_demo and not force:
+        raise RuntimeError(
+            f"Refusing to reset {p}: database is not marked as a demo database. "
+            "Pass --yes to force reset (a .pre-reset safety copy will be saved)."
+        )
+    if not is_demo and force and p.stat().st_size > 0:
+        safety = p.with_name(p.name + ".pre-reset")
+        shutil.copy2(p, safety)
+        for suffix in ("-wal", "-shm"):
+            side = p.with_name(p.name + suffix)
+            if side.exists():
+                shutil.copy2(side, p.with_name(p.name + ".pre-reset" + suffix))
     for suffix in ("", "-wal", "-shm"):
         fp = p.with_name(p.name + suffix)
         if fp.exists():
