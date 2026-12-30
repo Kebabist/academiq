@@ -93,7 +93,7 @@ def _parse_host_hostname(host_header: str | None) -> str | None:
             return None
         hostname = val[1:end]
         rest = val[end + 1:]
-        if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit()):
+        if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit() and 1 <= int(rest[1:]) <= 65535):
             return None
         try:
             ip = ipaddress.ip_address(hostname)
@@ -104,7 +104,7 @@ def _parse_host_hostname(host_header: str | None) -> str | None:
         return None
     if ":" in val:
         hostname, port = val.rsplit(":", 1)
-        if not (port.isascii() and port.isdigit()):
+        if not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
             return None
     else:
         hostname = val

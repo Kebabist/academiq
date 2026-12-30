@@ -975,6 +975,76 @@ class StageCHttpExportsCliAndPerfTests(_TempDbCase):
             self.assertIn("disallowed DBLP URL", err_port)
 
         # P3-4: malformed bracketed IPv6 / non-numeric port rejected in host allowlist
-        for bad in ("[2001:db8::1]junk", "[::1]:abc", "example.com:abc"):
+        for bad in ("[2001:db8::1]junk", "[::1]:abc", "example.com:abc", "example.com:0", "example.com:65536"):
             with self.assertRaises(dhttp.HttpError):
                 dhttp.normalize_host_allowlist(bad)
+
+    def test_final_rc_review_allowlist_orphans_ports_and_demo_reset(self) -> None:
+        from datetime import date, timedelta
+        from unittest import mock
+        from academiq import demo
+        from academiq.dashboard import db
+        from academiq.discovery.connectors.base import ConnectorContext
+        from academiq.discovery.connectors.official_pages import OfficialPageConnector
+        from academiq.discovery.connectors.rss_feed import RssFeedConnector
+        from academiq.discovery import http as dhttp
+
+        # P2-1 (final RC): whitespace/comma-only allowed_hosts falls back to configured URLs, blocking ctx.query host
+        ctx = ConnectorContext(query="https://evil.example/page", limit=5, access_date="2026-12-30")
+        for cls in (OfficialPageConnector, RssFeedConnector):
+            c_obj = cls("ws_src", {"urls": ["https://allowed.example/list"], "allowed_hosts": " , , "})
+            with mock.patch("academiq.discovery.http.http_fetch") as m_fetch:
+                with self.assertRaises(Exception):
+                    c_obj.fetch(ctx)
+                m_fetch.assert_not_called()
+
+        # P2-2 (final RC): orphaned scholarship deadlines remain visible in get_university_detail and get_tier_board
+        future = (date.today() + timedelta(days=30)).isoformat()
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO university_programs (id, university, location_country, track, program_name) "
+                "VALUES ('up-rc-1', 'Orphan Test Uni', 'Germany', 'phd', 'CS PhD')"
+            )
+            conn.execute(
+                "INSERT INTO scholarships (id, name, university, country, verification_status, eligibility_status, application_status) "
+                "VALUES ('SCH-ORPHAN-RC', 'Orphan Fellowship', 'Orphan Test Uni', 'Germany', 'unverified', 'unknown', 'open')"
+            )
+            conn.execute(
+                "INSERT INTO program_deadlines (university_program_id, scholarship_id, deadline_date, deadline_type) "
+                "VALUES (NULL, 'SCH-ORPHAN-RC', ?, 'application_deadline')",
+                (future,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        db.set_university_tier("Orphan Test Uni", "A")
+        detail = db.get_university_detail("Orphan Test Uni")
+        self.assertIsNotNone(detail)
+        self.assertTrue(any(d.get("scholarship_id") == "SCH-ORPHAN-RC" for d in detail["deadlines"]))
+        board = db.get_tier_board(include_hidden=True)
+        tier_a = [u for u in board.get("A", []) if u["display_name"] == "Orphan Test Uni"]
+        self.assertTrue(tier_a and tier_a[0].get("next_deadline") is not None)
+        self.assertEqual(tier_a[0]["next_deadline"]["date"], future)
+
+        # P3-5 (final RC): invalid port range rejected in Host header parser and allowlist parser
+        self.assertIsNone(appmod._parse_host_hostname("127.0.0.1:0"))
+        self.assertIsNone(appmod._parse_host_hostname("127.0.0.1:65536"))
+        with self.assertRaises(dhttp.HttpError):
+            dhttp.normalize_host_allowlist("[::1]:0")
+
+        # P3-2 (final RC): demo.reset_db reuses _copy_safety_backup and cleans stale sidecars
+        non_demo = self.dir / "nondemo_rc.sqlite"
+        conn = sqlite3.connect(str(non_demo))
+        try:
+            conn.execute("CREATE TABLE keep_me (x INT)")
+            conn.execute("INSERT INTO keep_me VALUES (42)")
+            conn.commit()
+        finally:
+            conn.close()
+        stale_wal = self.dir / "nondemo_rc.sqlite.pre-reset-wal"
+        stale_wal.write_bytes(b"stale")
+        demo.reset_db(non_demo, force=True)
+        self.assertFalse(non_demo.exists())
+        self.assertFalse(stale_wal.exists())
+        self.assertTrue((self.dir / "nondemo_rc.sqlite.pre-reset").is_file())

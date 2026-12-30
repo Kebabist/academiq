@@ -335,6 +335,10 @@ def update_source(
         if len(clean_u) > 10:
             raise ValueError("At most 10 URLs are allowed per source.")
         for u in clean_u:
+            if src.get("connector") in ("official_page", "rss_feed") and not eff_allow:
+                eff_allow = dhttp.normalize_host_allowlist(
+                    [urlsplit(x).hostname for x in clean_u if urlsplit(x).hostname]
+                )
             dhttp.validate_fetch_url(u, allowed_hosts=eff_allow, resolve_dns=True)
         cfg["urls"] = clean_u
         cfg_dirty = True

@@ -175,9 +175,8 @@ def _is_marked_demo(db_path) -> bool:
 
 
 def reset_db(db_path, *, force: bool = False) -> None:
-    import contextlib
     import pathlib
-    import shutil
+    from . import backup
     p = pathlib.Path(db_path)
     if not p.exists():
         return
@@ -189,26 +188,7 @@ def reset_db(db_path, *, force: bool = False) -> None:
         )
     if not is_demo and force and p.stat().st_size > 0:
         safety = p.with_name(p.name + ".pre-reset")
-        for suffix in ("-wal", "-shm"):
-            with contextlib.suppress(OSError):
-                p.with_name(p.name + ".pre-reset" + suffix).unlink()
-        try:
-            src_conn = sqlite3.connect(str(p), timeout=10)
-            try:
-                dst_conn = sqlite3.connect(str(safety))
-                try:
-                    with dst_conn:
-                        src_conn.backup(dst_conn)
-                finally:
-                    dst_conn.close()
-            finally:
-                src_conn.close()
-        except sqlite3.DatabaseError:
-            shutil.copy2(p, safety)
-            for suffix in ("-wal", "-shm"):
-                side = p.with_name(p.name + suffix)
-                if side.exists():
-                    shutil.copy2(side, p.with_name(p.name + ".pre-reset" + suffix))
+        backup._copy_safety_backup(p, safety, log=lambda *_: None)
     for suffix in ("", "-wal", "-shm"):
         fp = p.with_name(p.name + suffix)
         if fp.exists():

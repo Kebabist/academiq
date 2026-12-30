@@ -169,14 +169,13 @@ class OfficialPageConnector(BaseConnector):
             raise ConnectorError("official_page source has no configured URLs")
         entity_types = self.config.get("entity_types") or ["programme", "scholarship", "internship"]
         raw_allow = self.config.get("allowed_hosts")
-        if raw_allow:
-            allowed_hosts = normalize_host_allowlist(raw_allow)
-        else:
+        allowed_hosts = normalize_host_allowlist(raw_allow) if raw_allow else ()
+        if not allowed_hosts:
             allowed_hosts = normalize_host_allowlist(
                 [urlparse(u).hostname for u in configured_urls if urlparse(u).hostname]
             )
-            if not allowed_hosts:
-                raise ConnectorError("official_page source requires configured allowed_hosts or urls")
+        if not allowed_hosts:
+            raise ConnectorError("official_page source requires configured allowed_hosts or urls")
         respect_robots = bool(self.config.get("respect_robots", True))
         raw_kw = self.config.get("keywords") or []
         keywords = [str(k).strip() for k in (raw_kw if isinstance(raw_kw, list) else str(raw_kw).split(",")) if str(k).strip()]

@@ -1139,16 +1139,25 @@ def get_university_detail(university_slug: str) -> Optional[dict[str, Any]]:
         
         programs = [dict(r) for r in prog_rows]
         
-        # Get deadlines for all programs at this university
+        # Get deadlines for all programs and orphaned scholarships at this university
         program_ids = [p["id"] for p in programs]
         placeholders = ",".join("?" for _ in program_ids)
+        uni_names = sorted({(p.get("university") or "").strip().lower() for p in programs if (p.get("university") or "").strip()})
+        uni_ph = ",".join("?" for _ in uni_names) if uni_names else ""
+        orphan_clause = (
+            f"OR (pd.university_program_id IS NULL AND LOWER(s.university) IN ({uni_ph}))"
+            if uni_ph else ""
+        )
         deadline_rows = conn.execute(
-            f"""SELECT pd.*, up.track, up.university
+            f"""SELECT pd.*,
+                       COALESCE(up.track, 'scholarship') AS track,
+                       COALESCE(NULLIF(up.university, ''), s.university, '') AS university
                 FROM program_deadlines pd
-                JOIN university_programs up ON up.id = pd.university_program_id
-                WHERE pd.university_program_id IN ({placeholders})
+                LEFT JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN scholarships s ON s.id = pd.scholarship_id
+                WHERE pd.university_program_id IN ({placeholders}) {orphan_clause}
                 ORDER BY pd.deadline_date ASC NULLS LAST""",
-            program_ids,
+            (*program_ids, *uni_names),
         ).fetchall()
         deadlines = [dict(r) for r in deadline_rows]
         
@@ -1768,17 +1777,29 @@ def get_tier_board(include_hidden: bool = False) -> dict[str, list[dict[str, Any
         ).fetchall()
 
         close_ph = ",".join("?" for _ in APPLICATION_CLOSE_TYPES)
+        hide_up, hide_up_params = _hide_countries_sql("up", include_hidden=include_hidden)
+        hide_sch, hide_sch_params = _hide_countries_sql("s", include_hidden=include_hidden)
+        if hide_up and hide_sch:
+            dl_hide_sql = f"AND ((up.id IS NOT NULL AND {hide_up}) OR (up.id IS NULL AND s.id IS NOT NULL AND {hide_sch}))"
+            dl_hide_params = (*hide_up_params, *hide_sch_params)
+        else:
+            dl_hide_sql = ""
+            dl_hide_params = ()
         dl_rows = conn.execute(
-            f"""SELECT up.university AS ukey, MIN(pd.deadline_date) AS next_date,
-                       pd.deadline_type, up.track
+            f"""SELECT COALESCE(NULLIF(up.university, ''), s.university, '') AS ukey,
+                       MIN(pd.deadline_date) AS next_date,
+                       pd.deadline_type,
+                       COALESCE(up.track, 'scholarship') AS track
                 FROM program_deadlines pd
-                JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN scholarships s ON s.id = pd.scholarship_id
                 WHERE pd.deadline_date IS NOT NULL AND pd.deadline_date >= date('now')
                   AND pd.deadline_type IN ({close_ph})
-                  {('AND ' + hide_cond.replace('location_country', 'up.location_country')) if hide_cond else ''}
-                GROUP BY ukey, pd.deadline_type, up.track
+                  AND (up.id IS NOT NULL OR s.id IS NOT NULL)
+                  {dl_hide_sql}
+                GROUP BY ukey, pd.deadline_type, track
                 ORDER BY next_date ASC""",
-            (*APPLICATION_CLOSE_TYPES, *hide_params),
+            (*APPLICATION_CLOSE_TYPES, *dl_hide_params),
         ).fetchall()
 
     profs = {r["nname"]: dict(r) for r in prof_rows}

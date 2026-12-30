@@ -109,13 +109,13 @@ def normalize_host_allowlist(raw: Any) -> tuple[str, ...]:
                     raise HttpError(0, item, "invalid bracketed IPv6 host")
                 host = candidate[1:end]
                 rest = candidate[end + 1:]
-                if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit()):
+                if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit() and 1 <= int(rest[1:]) <= 65535):
                     raise HttpError(0, item, "invalid port in allowed host")
             elif ":" in candidate:
                 if candidate.count(":") > 1:
                     raise HttpError(0, item, "IPv6 literals in allowed_hosts must be bracketed")
                 host, port = candidate.rsplit(":", 1)
-                if not (port.isascii() and port.isdigit()):
+                if not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
                     raise HttpError(0, item, "invalid port in allowed host")
             else:
                 host = candidate

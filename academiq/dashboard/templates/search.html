@@ -54,7 +54,7 @@
  {% set dd = d.deadline_date|days_until %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface2/50">
  <div>
- <a href="/university/{{ d.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ d.university }}</a>
+ {% if d.university %}<a href="/university/{{ d.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ d.university }}</a>{% else %}<span class="font-medium">-</span>{% endif %}
  <span class="text-xs text-muted ml-2">{{ d.track }} &middot; {{ d.deadline_type or 'deadline' }}</span>
  </div>
  <span class="text-xs text-muted tabular-nums whitespace-nowrap">{{ d.deadline_date }}{% if dd is not none and dd >= 0 %} ({{ dd }}d){% endif %}</span>
