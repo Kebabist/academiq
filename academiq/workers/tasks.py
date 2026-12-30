@@ -26,7 +26,14 @@ import httpx
 
 from ..gmail import client as gmail_client
 from ..profile import Profile, load_profile
-from ..scoring.digest import MIRRORS, USER_AGENT, has_hits, name_forms, looks_rate_limited, looks_suspicious_empty
+from ..scoring.digest import (
+    MIRRORS,
+    has_hits,
+    looks_rate_limited,
+    looks_suspicious_empty,
+    name_forms,
+    safe_dblp_get,
+)
 from urllib.parse import quote
 
 SKIP_TYPES = {"Informal and Other Publications", "Editorship", "Reference Works"}
@@ -66,11 +73,9 @@ def fetch_dblp_xml(professor_name: str, client: httpx.Client,
             f"{MIRRORS[0]}/search/publ/api?q={quote(q)}&format=xml&h=30")
 
     for url in urls:
-        try:
-            r = client.get(url, headers={"User-Agent": USER_AGENT},
-                           follow_redirects=True, timeout=30)
-            xml_text = r.text or ""
-        except Exception:
+        xml_text, err = safe_dblp_get(client, url, timeout=30.0)
+        if err:
+            log(f"  DBLP fetch error ({err}) for {professor_name}")
             continue
         # Require at least one hit: an empty <result> usually means the name
         # form was wrong, not a paperless author.
@@ -459,6 +464,8 @@ def process_draft_email(conn, task: dict, profile: Profile,
             created = gmail_client.create_draft(service, to_email, subject, body)
             if isinstance(created, dict):
                 draft_id = str(created.get("id") or "")
+            else:
+                draft_id = str(created or "")
             gmail_saved = True
         except Exception as e:
             gmail_error = str(e)[:200]

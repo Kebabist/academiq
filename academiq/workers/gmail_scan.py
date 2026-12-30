@@ -207,7 +207,7 @@ def backfill_emails_from_sent(conn, dry_run: bool = False,
 
     Returns count of professors updated.
     """
-    after = (datetime.now() - timedelta(days=BACKFILL_SENT_DAYS)).strftime("%Y/%m/%d")
+    after = (datetime.now(timezone.utc) - timedelta(days=BACKFILL_SENT_DAYS)).strftime("%Y/%m/%d")
 
     log(f"Backfilling emails from sent Gmail (after {after})...")
     sent_msgs = gmail_sent_search(after, profile)
@@ -275,7 +275,7 @@ def backfill_emails_from_sent(conn, dry_run: bool = False,
             dt = parsedate_to_datetime(date)
             contacted_date = dt.strftime("%Y-%m-%d")
         except Exception:
-            contacted_date = datetime.now().strftime("%Y-%m-%d")
+            contacted_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         if dry_run:
             log(f"  DRY RUN: would set missing email {prof_id} -> {email_addr} (audit logged; no status change)")
@@ -285,7 +285,7 @@ def backfill_emails_from_sent(conn, dry_run: bool = False,
                 (email_addr, prof_id)
             )
             if cur.rowcount == 1:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 conn.execute(
                     """INSERT INTO agent_tasks(professor_id, task_type, status, requested_at, started_at,
                        completed_at, result_summary, result_payload) VALUES (?, 'gmail_backfill', 'done', ?, ?, ?, ?, ?)""",
@@ -642,7 +642,7 @@ def scan(dry_run: bool = False, profile: Profile | None = None,
 
         # Step 2: Get professors to scan (now includes any newly backfilled ones)
         last_scan = get_config(conn, LAST_SCAN_KEY)
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         professors = get_professors_to_scan(conn)
         if not professors:
@@ -751,11 +751,11 @@ def show_status(db_path=None):
     conn.close()
 
 
-def main(db_path=None, profile: Profile | None = None):
+def main(db_path=None, profile: Profile | None = None, argv=None):
     ap = argparse.ArgumentParser(description="Scan Gmail for professor replies")
     ap.add_argument("--dry-run", action="store_true", help="Show what would be inserted without writing")
     ap.add_argument("--status", action="store_true", help="Show scan status")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.status:
         show_status(db_path)

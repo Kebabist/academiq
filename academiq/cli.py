@@ -138,8 +138,23 @@ def cmd_worker_tasks(args):
 
 
 def cmd_worker_gmail(args):
+    from .gmail.client import GmailUnavailable
     from .workers import gmail_scan
-    gmail_scan.main(db_path=_db_arg(args), profile=load_profile())
+    db_path = _db_arg(args)
+    if getattr(args, "status", False):
+        gmail_scan.show_status(db_path)
+        return
+    try:
+        ok = gmail_scan.scan(
+            dry_run=bool(getattr(args, "dry_run", False)),
+            profile=load_profile(),
+            db_path=db_path,
+        )
+    except GmailUnavailable as exc:
+        print(f"Gmail unavailable: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    if not ok:
+        sys.exit(1)
 
 
 def cmd_setup_gmail(args):
@@ -743,6 +758,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tasks.set_defaults(fn=cmd_worker_tasks)
     p_mail = w_sub.add_parser("gmail-scan", help="scan Gmail replies -> confirmations queue")
     p_mail.add_argument("--dry-run", action="store_true")
+    p_mail.add_argument("--status", action="store_true", help="show scan status")
     p_mail.add_argument("--db", help="path to academiq.sqlite")
     p_mail.set_defaults(fn=cmd_worker_gmail)
 

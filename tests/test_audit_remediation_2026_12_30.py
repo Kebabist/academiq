@@ -439,3 +439,132 @@ class StageA3RecoveryAuditAndDemoSafetyTests(_TempDbCase):
         self.assertIn("tables: university_programs=", text)
         # Ensure no stray truncated file named 'db' was created in hash_dir
         self.assertFalse((hash_dir / "db").exists())
+
+
+class StageA4GmailCliAndWorkerReliabilityTests(_TempDbCase):
+    def test_p1_01_worker_gmail_scan_cli_passes_dry_run_and_status(self) -> None:
+        from unittest import mock
+        from academiq import cli
+        with mock.patch("academiq.workers.gmail_scan.scan", return_value=True) as m_scan:
+            rc = cli.main(["worker", "gmail-scan", "--dry-run", "--db", str(self.db_path)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(m_scan.call_args.kwargs["dry_run"])
+        with mock.patch("academiq.workers.gmail_scan.show_status") as m_status:
+            rc = cli.main(["worker", "gmail-scan", "--status", "--db", str(self.db_path)])
+            self.assertEqual(rc, 0)
+            m_status.assert_called_once()
+
+    def test_p1_02_gmail_extra_includes_oauthlib(self) -> None:
+        import tomllib
+        pyproject = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        gmail_deps = data["project"]["optional-dependencies"]["gmail"]
+        self.assertTrue(any(d.startswith("google-auth-oauthlib") for d in gmail_deps))
+
+    def test_p1_05_draft_email_records_str_and_dict_draft_ids(self) -> None:
+        import json
+        from unittest import mock
+        from academiq.profile import load_profile
+        from academiq.workers import tasks
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        try:
+            prof_id = conn.execute("SELECT id FROM professors LIMIT 1").fetchone()[0]
+            conn.execute(
+                "INSERT INTO paper_recommendations(professor_id, title, venue, year, rank) "
+                "VALUES (?, 'Paper A', 'STOC', 2025, 1)", (prof_id,)
+            )
+            t1 = conn.execute(
+                "INSERT INTO agent_tasks(professor_id, task_type, status, requested_at) "
+                "VALUES (?, 'draft_email', 'in_progress', '2026-01-01')", (prof_id,)
+            ).lastrowid
+            t2 = conn.execute(
+                "INSERT INTO agent_tasks(professor_id, task_type, status, requested_at) "
+                "VALUES (?, 'draft_email', 'in_progress', '2026-01-01')", (prof_id,)
+            ).lastrowid
+            conn.commit()
+            prof_profile = load_profile()
+            with mock.patch("academiq.workers.tasks.gmail_client.get_service", return_value=object()), \
+                 mock.patch("academiq.workers.tasks.gmail_client.create_draft", return_value="draft-str-123"):
+                tasks.process_draft_email(conn, dict(conn.execute("SELECT * FROM agent_tasks WHERE id=?", (t1,)).fetchone()), prof_profile, None)
+            p1 = json.loads(conn.execute("SELECT result_payload FROM agent_tasks WHERE id=?", (t1,)).fetchone()[0])
+            self.assertEqual(p1["gmail_draft_id"], "draft-str-123")
+            self.assertTrue(p1["gmail_saved"])
+
+            with mock.patch("academiq.workers.tasks.gmail_client.get_service", return_value=object()), \
+                 mock.patch("academiq.workers.tasks.gmail_client.create_draft", return_value={"id": "draft-dict-456"}):
+                tasks.process_draft_email(conn, dict(conn.execute("SELECT * FROM agent_tasks WHERE id=?", (t2,)).fetchone()), prof_profile, None)
+            p2 = json.loads(conn.execute("SELECT result_payload FROM agent_tasks WHERE id=?", (t2,)).fetchone()[0])
+            self.assertEqual(p2["gmail_draft_id"], "draft-dict-456")
+        finally:
+            conn.close()
+
+    def test_p2_19_pagination_utc_cursor_dblp_and_openalex_errors(self) -> None:
+        from unittest import mock
+        import httpx
+        from academiq.discovery.connectors.base import ConnectorContext
+        from academiq.discovery.connectors.openalex import OpenAlexAuthorsConnector
+        from academiq.gmail import client as gclient
+        from academiq.scoring import digest
+        from academiq.workers import gmail_scan
+
+        # Pagination across nextPageToken
+        pages = [
+            {"messages": [{"id": "m1"}, {"id": "m2"}], "nextPageToken": "tok2"},
+            {"messages": [{"id": "m3"}, {"id": "m4"}]},
+        ]
+        calls = []
+
+        class _FakeExec:
+            def __init__(self, payload):
+                self._p = payload
+
+            def execute(self):
+                return self._p
+
+        class _FakeMessages:
+            def list(self, **kw):
+                calls.append(kw)
+                return _FakeExec(pages[len(calls) - 1])
+
+        class _FakeUsers:
+            def messages(self):
+                return _FakeMessages()
+
+        class _FakeService:
+            def users(self):
+                return _FakeUsers()
+
+        ids = gclient.search_message_ids(_FakeService(), "from:a@b", max_results=3)
+        self.assertEqual(ids, ["m1", "m2", "m3"])
+        self.assertEqual(calls[1].get("pageToken"), "tok2")
+
+        # UTC ISO cursor on successful scan
+        with mock.patch("academiq.workers.gmail_scan.gmail_sent_search", return_value=[]), \
+             mock.patch("academiq.workers.gmail_scan.gmail_search", return_value=[]):
+            self.assertTrue(gmail_scan.scan(dry_run=False, db_path=self.db_path))
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            cur_val = conn.execute("SELECT value FROM config WHERE key=?", (gmail_scan.LAST_SCAN_KEY,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertIn("+00:00", cur_val)
+
+        # DBLP off-host redirect blocked and oversized body capped
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/redir":
+                return httpx.Response(302, headers={"Location": "https://evil.example/steal"})
+            return httpx.Response(200, content=b"x" * 200)
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as hc:
+            _, err_redir = digest.safe_dblp_get(hc, "https://api.dblp.org/redir")
+            self.assertIn("disallowed", err_redir)
+            _, err_big = digest.safe_dblp_get(hc, "https://api.dblp.org/big", max_bytes=50)
+            self.assertIn("exceeded", err_big)
+
+        # OpenAlex propagates error when all topic lookups fail
+        conn_oa = OpenAlexAuthorsConnector({})
+        ctx = ConnectorContext(query="ml", topics=["ml"], limit=2)
+        with mock.patch.object(conn_oa, "_get", side_effect=RuntimeError("openalex 503")):
+            with self.assertRaises(RuntimeError):
+                conn_oa.fetch(ctx)

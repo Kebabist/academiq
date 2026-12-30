@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
 from email.mime.text import MIMEText
 from pathlib import Path
 
@@ -31,6 +32,7 @@ def _require_google_libs():
         from googleapiclient.discovery import build  # noqa: F401
         from google.oauth2.credentials import Credentials  # noqa: F401
         from google.auth.transport.requests import Request  # noqa: F401
+        from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: F401
     except ImportError as e:
         raise GmailUnavailable(
             "Google libraries not installed. Run: pip install academiq[gmail]"
@@ -42,23 +44,36 @@ def load_token(token_path: str | Path | None = None) -> dict:
     if not p.exists():
         raise GmailUnavailable(
             f"Gmail token not found at {p}. Run: academiq setup-gmail")
-    with open(p) as f:
+    with open(p, encoding="utf-8") as f:
         return json.load(f)
 
 
 def save_token(data: dict, token_path: str | Path | None = None) -> Path:
     p = Path(token_path).expanduser() if token_path else _default_token_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    # Owner-only permissions on POSIX; on Windows os.open's mode is not enforced (use NTFS ACLs).
-    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # Write atomically with owner-only permissions on POSIX (use NTFS ACLs on Windows).
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{p.name}.", dir=str(p.parent))
+    tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-    finally:
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, p)
         try:
             os.chmod(p, 0o600)
         except OSError:
             pass
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return p
 
 
@@ -85,7 +100,10 @@ def get_service(token_path: str | Path | None = None):
         scopes=data.get("scopes"),
     )
     if not creds.valid and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except Exception as exc:
+            raise GmailUnavailable(f"Failed to refresh Gmail credentials: {exc}") from exc
         data["token"] = creds.token
         if getattr(creds, "expiry", None):
             data["expiry"] = creds.expiry.isoformat()
@@ -96,10 +114,26 @@ def get_service(token_path: str | Path | None = None):
 # --- high-level operations ---------------------------------------------------
 
 
-def search_message_ids(service, query: str, *, max_results: int = 50) -> list[str]:
-    resp = service.users().messages().list(
-        userId="me", q=query, maxResults=max_results).execute()
-    return [m["id"] for m in resp.get("messages", [])]
+def search_message_ids(service, query: str, *, max_results: int = 50,
+                       max_pages: int = 10) -> list[str]:
+    ids: list[str] = []
+    page_token: str | None = None
+    pages = 0
+    cap = max(1, int(max_results))
+    while len(ids) < cap and pages < max(1, int(max_pages)):
+        remaining = cap - len(ids)
+        kwargs: dict = {"userId": "me", "q": query, "maxResults": min(remaining, 100)}
+        if page_token:
+            kwargs["pageToken"] = page_token
+        resp = service.users().messages().list(**kwargs).execute()
+        ids.extend(m["id"] for m in resp.get("messages", []) if m.get("id"))
+        page_token = resp.get("nextPageToken")
+        pages += 1
+        if not page_token:
+            break
+    if page_token:
+        print(f"warning: Gmail search truncated at {len(ids)} message(s) after {pages} page(s).", flush=True)
+    return ids[:cap]
 
 
 def get_message(service, msg_id: str) -> dict:

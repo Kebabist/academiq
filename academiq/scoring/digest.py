@@ -45,13 +45,54 @@ def default_venue_tiers() -> tuple[set[str], set[str]]:
     )
 
 
+_ALLOWED_DBLP_HOSTS = {"dblp.org", "api.dblp.org"}
+_MAX_DBLP_BYTES = 5 * 1024 * 1024
+_RETRY_SLEEP_BUDGET_S = 20.0
+
+
+def safe_dblp_get(client: httpx.Client, url: str, *, timeout: float = 30.0,
+                  max_bytes: int = _MAX_DBLP_BYTES, max_redirects: int = 3) -> tuple[str, str]:
+    """GET a DBLP URL with bounded body size and host-checked redirects.
+
+    Returns (text, error_summary). Empty error_summary means HTTP 200 succeeded.
+    """
+    from urllib.parse import urljoin, urlsplit
+
+    current = url
+    for _ in range(max_redirects + 1):
+        sp = urlsplit(current)
+        if (sp.scheme.lower() != "https" or sp.username or sp.password
+                or (sp.hostname or "").lower() not in _ALLOWED_DBLP_HOSTS):
+            return "", f"disallowed DBLP URL: {sp.hostname or current}"
+        try:
+            with client.stream(
+                "GET", current, headers={"User-Agent": USER_AGENT},
+                follow_redirects=False, timeout=timeout,
+            ) as r:
+                if r.status_code in (301, 302, 303, 307, 308):
+                    loc = r.headers.get("location")
+                    if not loc:
+                        return "", f"HTTP {r.status_code} redirect without Location"
+                    current = urljoin(current, loc)
+                    continue
+                if r.status_code == 429:
+                    return "", "HTTP 429 rate limited"
+                if r.status_code >= 400:
+                    return "", f"HTTP {r.status_code}"
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > max_bytes:
+                        return "", f"response exceeded {max_bytes} bytes"
+                return buf.decode("utf-8", errors="replace"), ""
+        except Exception as exc:
+            return "", f"{type(exc).__name__}: {exc}"
+    return "", "too many redirects"
+
+
 def _curl_get(client: httpx.Client, url: str, timeout: float = 30.0) -> str:
-    try:
-        r = client.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT},
-                       follow_redirects=True)
-        return r.text or ""
-    except Exception:
-        return ""
+    text, _ = safe_dblp_get(client, url, timeout=timeout)
+    return text
 
 
 def name_forms(name: str) -> list[str]:
@@ -105,8 +146,9 @@ def looks_rate_limited(body: str) -> bool:
 
 
 def fetch_xml(client: httpx.Client, name: str, *, tries_per_form: int = 4) -> tuple[str | None, str]:
-    """Try every name form across mirrors. Returns (xml|None, tried_summary)."""
+    """Try every name form across mirrors with a capped retry sleep budget. Returns (xml|None, tried_summary)."""
     tried = []
+    slept = 0.0
     for form in name_forms(name):
         for attempt in range(tries_per_form):
             host = MIRRORS[min(attempt // 2, len(MIRRORS) - 1)]
@@ -114,11 +156,15 @@ def fetch_xml(client: httpx.Client, name: str, *, tries_per_form: int = 4) -> tu
             if has_hits(body) and '<hits total="0"' not in body:
                 return body, form
             tried.append(form)
-            if looks_suspicious_empty(body) or looks_rate_limited(body):
-                time.sleep(2 + 2 * attempt)
+            if (looks_suspicious_empty(body) or looks_rate_limited(body)) and slept < _RETRY_SLEEP_BUDGET_S:
+                delay = min(2.0 + 2.0 * attempt, _RETRY_SLEEP_BUDGET_S - slept)
+                time.sleep(delay)
+                slept += delay
                 continue
             break
-        time.sleep(0.5)
+        if slept < _RETRY_SLEEP_BUDGET_S:
+            time.sleep(0.5)
+            slept += 0.5
     return None, ", ".join(sorted(set(tried)))
 
 
@@ -180,44 +226,49 @@ def fetch_digest(prof_id: str, db_path: Path, *, cache_root: Path | None = None,
                  strong: set[str] | None = None, moderate: set[str] | None = None,
                  max_age_h: float = 24.0, client: httpx.Client | None = None) -> str:
     """Digest for one professor id. Cached 24h under cache_root/<prof_id>/."""
+    own_client = client is None
     client = client or httpx.Client(timeout=30)
-    strong = strong or set()
-    moderate = moderate or set()
-    if not strong and not moderate:
-        strong, moderate = default_venue_tiers()
-
-    conn = sqlite3.connect(str(db_path))
     try:
-        row = conn.execute("SELECT professor FROM professors WHERE id=?",
-                           (prof_id,)).fetchone()
+        strong = strong or set()
+        moderate = moderate or set()
+        if not strong and not moderate:
+            strong, moderate = default_venue_tiers()
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row = conn.execute("SELECT professor FROM professors WHERE id=?",
+                               (prof_id,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return json.dumps({"error": "not_found", "id": prof_id})
+        name = row[0]
+
+        cache_root = cache_root or (Path(db_path).parent / "sources_cache")
+        pdir = cache_root / prof_id.replace("/", "_")
+        pdir.mkdir(parents=True, exist_ok=True)
+        metap, xmlp = pdir / "meta.json", pdir / "dblp.xml"
+
+        if metap.exists() and xmlp.exists() and (time.time() - metap.stat().st_mtime) / 3600.0 < max_age_h:
+            xml = xmlp.read_text(encoding="utf-8", errors="replace")
+            if has_hits(xml) and '<hits total="0"' not in xml:
+                return build_digest(name, parse_hits(xml), strong, moderate)
+
+        xml, form = fetch_xml(client, name)
+        if xml is None:
+            (pdir / "dblp_fail.txt").write_text(
+                "no hits for %r\n" % name_forms(name), encoding="utf-8")
+            return json.dumps({"error": "dblp_no_hits", "id": prof_id, "name": name})
+        xmlp.write_text(xml, encoding="utf-8")
+        metap.write_text(json.dumps({
+            "prof": name, "form": form,
+            "sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+            "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat()},
+            indent=1), encoding="utf-8")
+        return build_digest(name, parse_hits(xml), strong, moderate)
     finally:
-        conn.close()
-    if not row:
-        return json.dumps({"error": "not_found", "id": prof_id})
-    name = row[0]
-
-    cache_root = cache_root or (Path(db_path).parent / "sources_cache")
-    pdir = cache_root / prof_id.replace("/", "_")
-    pdir.mkdir(parents=True, exist_ok=True)
-    metap, xmlp = pdir / "meta.json", pdir / "dblp.xml"
-
-    if metap.exists() and xmlp.exists() and (time.time() - metap.stat().st_mtime) / 3600.0 < max_age_h:
-        xml = xmlp.read_text(errors="replace")
-        if has_hits(xml) and '<hits total="0"' not in xml:
-            return build_digest(name, parse_hits(xml), strong, moderate)
-
-    xml, form = fetch_xml(client, name)
-    if xml is None:
-        (pdir / "dblp_fail.txt").write_text(
-            "no hits for %r\n" % name_forms(name))
-        return json.dumps({"error": "dblp_no_hits", "id": prof_id, "name": name})
-    xmlp.write_text(xml)
-    metap.write_text(json.dumps({
-        "prof": name, "form": form,
-        "sha256": hashlib.sha256(xml.encode()).hexdigest(),
-        "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat()},
-        indent=1))
-    return build_digest(name, parse_hits(xml), strong, moderate)
+        if own_client:
+            client.close()
 
 
 def fetch_digests(prof_ids: list[str], db_path: Path, **kwargs) -> dict[str, str]:
