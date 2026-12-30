@@ -163,3 +163,20 @@ Final exact-HEAD verification pass (December 30, 2026):
   isolated Python 3.12 venv; remote GitHub Actions CI, `ACADEMIQ_LIVE_SMOKE=1`,
   and live Gmail OAuth/API calls remain unexecuted. See
   `docs/audit/FINAL_VERIFICATION_2026-12-30.md`.
+
+Residual findings closure pass (December 30, 2026, `62f2e5e`..`d9973a8`):
+
+- **Commit `62f2e5e` (superseded by `fd15464`/`d9973a8`):** Full Python 3.12
+  and 3.11 suites passed (`355` tests, `342` passed, `13` skipped), and Chrome
+  CDP passed (`21` screenshots), but Tailwind drift check exited `1` because
+  `tailwind.css` needed rebuilding after `positions.html` changed `sm:w-60` to
+  `sm:w-64`.
+- **Commit `d9973a8` (after Tailwind rebuild + review fixes in `fd15464`):**
+  Ruff (`0.17.8`), `compileall`, `git diff --check 7d2d21d..HEAD`, Tailwind
+  build/drift (`1315ms`), and `python -m pip check` (Py 3.12) all exited `0`.
+  Full offline suites passed on Python `3.12.10` (`Ran 355 tests in 161.100s`,
+  `OK (skipped=13)`) and Python `3.11.15` (`Ran 355 tests in 172.598s`,
+  `OK (skipped=13)`). Chrome CDP (`21` screenshots, `375`/`768`/`1280`/`1440`,
+  light and dark) exited `0` with zero overflows, zero console errors, zero
+  hidden-banner leaks, and Select All clearing immediately on uncheck. See
+  `docs/audit/FINAL_RESIDUAL_FINDINGS_2026-12-30.md`.
