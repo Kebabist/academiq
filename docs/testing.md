@@ -135,3 +135,31 @@ For the December 30, 2026 full-stack audit remediation branch
   re-run), remote GitHub Actions CI has not run on this unpushed branch,
   `ACADEMIQ_LIVE_SMOKE=1` was not run, and live Gmail OAuth/API calls were not
   run.
+
+Final exact-HEAD verification pass (December 30, 2026):
+
+- **Commit `c779fca` (initial RC check):** Ruff, `compileall`,
+  `git diff --check 7d2d21d..HEAD`, and Tailwind build/drift (`712ms`) exited
+  `0`. Full offline suites on both Python `3.12.10` (`207.102s`) and Python
+  `3.11.15` (`229.053s`) caught **1 failure**:
+  `test_sanitized_audit_and_docs_contain_no_local_paths_or_usernames` (local
+  Windows path leaked into `docs/audit/FULL_STACK_AUDIT_REMEDIATION_2026-12-30.md`;
+  333 passed, 1 failed, 13 skipped).
+- **Commit `10134bf` (final code/test/doc fixes):** Ruff (`0.17.8`),
+  `compileall`, `git diff --check 7d2d21d..HEAD`, Tailwind build/drift
+  (`1415ms`), and `python -m pip check` (Python 3.12) all exited `0`. Full
+  offline suites passed on Python `3.12.10` (`Ran 348 tests in 186.884s`,
+  `OK (skipped=13)`) and Python `3.11.15` (`Ran 348 tests in 176.113s`,
+  `OK (skipped=13)`), with 335 passed and 13 skipped (11 opt-in
+  `ACADEMIQ_LIVE_SMOKE=1` tests and 2 Windows OS-policy symlink tests; skips
+  are not passes). Live headless Chrome CDP verification (`21` screenshots
+  across `375x812`, `768x1024`, `1280x800`, `1440x900`, light and dark) exited
+  `0` with zero overflows, zero console errors, zero hidden-banner leaks, and
+  verified `#htmx-error-banner` show/dismiss lifecycle on a real HTTP 404 HTMX
+  POST.
+- **Not executed / unavailable:** `pip` is not installed in the isolated
+  Python 3.11 venv (`pip check` unavailable there); offline wheel build
+  (`--no-build-isolation`) failed because `setuptools` is not installed in the
+  isolated Python 3.12 venv; remote GitHub Actions CI, `ACADEMIQ_LIVE_SMOKE=1`,
+  and live Gmail OAuth/API calls remain unexecuted. See
+  `docs/audit/FINAL_VERIFICATION_2026-12-30.md`.
