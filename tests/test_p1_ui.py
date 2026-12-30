@@ -68,7 +68,7 @@ class P1UiTests(unittest.TestCase):
     def _client(self):
         import httpx
         transport = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 51001))
-        return httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1")
+        return httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"})
 
     def _run(self, fn):
         return asyncio.run(fn())

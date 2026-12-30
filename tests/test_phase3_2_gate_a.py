@@ -106,7 +106,7 @@ class TaskBApplicationErrorsTests(unittest.TestCase):
         self._old_env = os.environ.get("ACADEMIQ_DB_PATH")
         os.environ["ACADEMIQ_DB_PATH"] = str(self.db_path)
         _fresh_db(self.db_path).close()
-        self.client = TestClient(dashboard_app.app)
+        self.client = TestClient(dashboard_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
 
     def tearDown(self):
         if self._old_env is None:

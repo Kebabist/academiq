@@ -1278,7 +1278,7 @@ class OperationsSafetyTests(BaseCase):
                 resp = remote.get(path)
                 self.assertEqual(resp.status_code, 403, path)
                 self.assertEqual(resp.json().get("detail"), "Localhost only")
-            local = TestClient(appmod.app, client=("127.0.0.1", 50002), follow_redirects=False,
+            local = TestClient(appmod.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50002), follow_redirects=False,
                                raise_server_exceptions=False)
             self.assertEqual(local.get("/health").status_code, 200)
         finally:

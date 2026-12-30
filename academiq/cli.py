@@ -106,6 +106,13 @@ def cmd_serve(args):
     except Exception as exc:
         print(f"Migration failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
+    if args.host not in ("127.0.0.1", "::1", "localhost"):
+        print(
+            f"warning: --host {args.host!r} is non-loopback. The dashboard has no "
+            "built-in auth and rejects non-loopback clients and Host headers with HTTP 403. "
+            "Bind 127.0.0.1 and use an authenticated tunnel or reverse proxy if remote access is required.",
+            file=sys.stderr,
+        )
     url = f"http://{args.host}:{args.port}"
     print(f"academiq serving at {url}  (Ctrl+C to stop)")
     if not args.no_open:

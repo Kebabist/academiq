@@ -325,7 +325,7 @@ class DiscoveryTests(unittest.TestCase):
         __import__("os").environ["ACADEMIQ_DB_PATH"] = str(self.db)
         try:
             from academiq.dashboard import app as appmod
-            client = TestClient(appmod.app, client=("127.0.0.1", 51000), follow_redirects=False, raise_server_exceptions=False)
+            client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"}, client=("127.0.0.1", 51000), follow_redirects=False, raise_server_exceptions=False)
             r = client.get("/discovery"); self.assertEqual(r.status_code, 200); self.assertIn("Discovery Center", r.text)
             self.assertNotIn("No pending", r.text) if False else None
             r = client.get("/discovery/queue"); self.assertEqual(r.status_code, 200); self.assertIn("Grace Hopper", r.text)

@@ -44,7 +44,7 @@ class DiscoveryDashboardTests(unittest.TestCase):
         cls.db = Path(cls._td.name) / "dash.sqlite"
         cls.ids = make_db(cls.db)
         os.environ["ACADEMIQ_DB_PATH"] = str(cls.db)
-        cls.client = TestClient(appmod.app, base_url="http://127.0.0.1:8000")
+        cls.client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
         appmod._local_only = lambda request: None
 
     @classmethod

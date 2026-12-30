@@ -6,6 +6,7 @@ through dashboard.db; no ORM.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -49,6 +50,67 @@ _PROFILE_TZ_CACHE: tuple[str | None, int | None, int | None, str, ZoneInfo] = (
 app = FastAPI(title="Academiq")
 
 
+_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+# Alpine.js v3 evaluates template expressions via new Function (needs 'unsafe-eval').
+# Templates also include small inline scripts/styles and a data: SVG favicon.
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+def _normalize_client_host(host: str) -> str:
+    raw = (host or "").strip()
+    if raw == "testclient":
+        return raw
+    try:
+        ip = ipaddress.ip_address(raw.strip("[]"))
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ip)
+    except ValueError:
+        return raw.lower()
+
+
+def _parse_host_hostname(host_header: str | None) -> str | None:
+    if not host_header:
+        return None
+    val = host_header.strip()
+    if not val or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "@/?#\\" for ch in val):
+        return None
+    if val.startswith("["):
+        end = val.find("]")
+        if end < 0:
+            return None
+        hostname = val[1:end]
+        rest = val[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return None
+        try:
+            ip = ipaddress.ip_address(hostname)
+            return str(ip.ipv4_mapped) if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else str(ip)
+        except ValueError:
+            return None
+    if val.count(":") > 1:
+        return None
+    if ":" in val:
+        hostname, port = val.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+    else:
+        hostname = val
+    hostname = hostname.lower().rstrip(".")
+    return hostname or None
+
+
 def _origin_tuple(value: str) -> tuple[str, str, int] | None:
     try:
         parsed = urlsplit(value)
@@ -60,24 +122,51 @@ def _origin_tuple(value: str) -> tuple[str, str, int] | None:
         return None
 
 
+def _apply_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+    return response
+
+
 @app.middleware("http")
-async def same_origin_post_guard(request: Request, call_next):
-    """Block cross-origin state-changing requests (CSRF / Origin protection)."""
+async def local_only_and_security_guard(request: Request, call_next):
+    """Enforce loopback client + trusted Host + same-origin CSRF checks and security headers."""
+    raw_client = request.client.host if request.client else ""
+    client_host = _normalize_client_host(raw_client)
+    if client_host not in _LOCAL_CLIENTS:
+        return _apply_security_headers(JSONResponse({"detail": "Localhost only"}, status_code=403))
+
+    hostname = _parse_host_hostname(request.headers.get("host"))
+    allowed_hosts = _LOOPBACK_HOSTS | ({"testserver"} if raw_client == "testclient" else set())
+    if hostname is None or hostname not in allowed_hosts:
+        return _apply_security_headers(JSONResponse({"detail": "Untrusted Host header"}, status_code=403))
+
     if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
         expected = _origin_tuple(str(request.url))
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
         fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        has_fetch_site = "sec-fetch-site" in request.headers
         blocked = False
-        if fetch_site and fetch_site not in ("same-origin", "none"):
+        if expected is None:
+            blocked = True
+        elif has_fetch_site and fetch_site != "same-origin":
             blocked = True
         elif origin is not None:
             blocked = origin.strip().lower() == "null" or _origin_tuple(origin) != expected
-        elif referer and _origin_tuple(referer) != expected:
+        elif referer is not None:
+            blocked = _origin_tuple(referer) != expected
+        elif not has_fetch_site:
+            # Fail closed when Sec-Fetch-Site, Origin, and Referer are all absent.
             blocked = True
         if blocked:
-            return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
-    return await call_next(request)
+            return _apply_security_headers(JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403))
+
+    response = await call_next(request)
+    return _apply_security_headers(response)
 
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
@@ -1076,22 +1165,10 @@ def applications_event_delete(request: Request, app_id: str, event_id: str):
 # --- Scholarships / funding (SQLite-backed, editable) -------------------------
 
 
-_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
-
-
 def _local_only(request: Request) -> None:
-    host = request.client.host if request.client else ""
-    if host not in _LOCAL_CLIENTS:
+    raw = request.client.host if request.client else ""
+    if _normalize_client_host(raw) not in _LOCAL_CLIENTS:
         raise HTTPException(status_code=403, detail="Localhost only")
-
-
-@app.middleware("http")
-async def local_only_guard(request: Request, call_next):
-    """Enforce localhost-only access on every route, including health and home pages."""
-    host = request.client.host if request.client else ""
-    if host not in _LOCAL_CLIENTS:
-        return JSONResponse({"detail": "Localhost only"}, status_code=403)
-    return await call_next(request)
 
 
 def _safe_next(value: str, default: str) -> str:

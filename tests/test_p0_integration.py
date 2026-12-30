@@ -136,7 +136,7 @@ class P0IntegrationTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from academiq.dashboard import app as appmod
         sid = sdb.create_scholarship({"name": "Origin Test Scholarship", "archived": "0"})
-        client = TestClient(appmod.app, client=("127.0.0.1", 51010),
+        client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 51010),
                             follow_redirects=False, raise_server_exceptions=False)
         r = client.post(f"/scholarships/{sid}/archive", data={"archived": "1", "next": "/scholarships"},
                         headers={"Origin": "https://evil.example"})
@@ -153,7 +153,7 @@ class P0IntegrationTests(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         # Same-origin POST is accepted.
         r = client.post(f"/scholarships/{sid}/archive", data={"archived": "1", "next": "/scholarships"},
-                        headers={"Origin": "http://testserver"})
+                        headers={"Origin": "http://127.0.0.1:8000"})
         self.assertEqual(r.status_code, 303)
         self.assertTrue(sdb.get_scholarship(sid)["archived"])
 
@@ -185,7 +185,7 @@ class P0IntegrationTests(unittest.TestCase):
         self.assertFalse(any(r.get("name") == "Closed Scholarship" for r in rows))
         from starlette.testclient import TestClient
         from academiq.dashboard import app as appmod
-        client = TestClient(appmod.app, client=("127.0.0.1", 51011),
+        client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 51011),
                             follow_redirects=False, raise_server_exceptions=False)
         r = client.get("/open-applications")
         self.assertEqual(r.status_code, 200)

@@ -440,7 +440,7 @@ class PromotionVocabularyAlignmentTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         sid = res["candidate"]["promoted_entity_id"]
 
-        client = TestClient(dashboard_app.app)
+        client = TestClient(dashboard_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
         page = client.get(f"/scholarships/{sid}")
         self.assertEqual(page.status_code, 200)
         self.assertIn('<option value="discovery" selected>', page.text)
@@ -485,7 +485,7 @@ class PromotionVocabularyAlignmentTests(unittest.TestCase):
         self.assertTrue(res["ok"], res.get("error"))
         iid = res["candidate"]["promoted_entity_id"]
 
-        client = TestClient(dashboard_app.app)
+        client = TestClient(dashboard_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
         page = client.get(f"/internships/{iid}")
         self.assertEqual(page.status_code, 200)
         self.assertIn('<option value="unknown" selected>', page.text)
