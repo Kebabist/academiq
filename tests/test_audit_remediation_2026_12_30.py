@@ -1105,6 +1105,7 @@ class ResidualFindingsClosureTests(_TempDbCase):
         redir = appmod._error_redirect("/scholarships/SCH-1#funding", "bad&val=1#x")
         self.assertEqual(redir.headers["location"], "/scholarships/SCH-1?error=bad%26val%3D1%23x#funding")
         # _application_tbody.html encodes pr.id, a.id, and e.id on remove/action forms
+        from pathlib import Path
         app_tpl = (Path(__file__).resolve().parents[1] / "academiq" / "dashboard" / "templates" / "_application_tbody.html").read_text(encoding="utf-8")
         self.assertIn("/applications/{{ a.id|path_seg }}/professors/{{ pr.id|path_seg }}/remove", app_tpl)
         self.assertIn("/applications/{{ a.id|path_seg }}/events/{{ e.id|path_seg }}/delete", app_tpl)
