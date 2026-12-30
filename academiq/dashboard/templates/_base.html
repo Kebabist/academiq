@@ -214,10 +214,13 @@
    dirtySibling.dataset.dirty = '0';
   }
   if (form.dataset.submitting === '1') { e.preventDefault(); return; }
+  form.dataset.submitting = '1';
   const submitter = e.submitter;
   setTimeout(() => {
-   if (e.defaultPrevented) return;
-   form.dataset.submitting = '1';
+   if (e.defaultPrevented) {
+    delete form.dataset.submitting;
+    return;
+   }
    if (submitter) submitter.disabled = true;
   }, 0);
  });
@@ -247,6 +250,12 @@
    el.value = el.dataset.prevValue;
   }
  });
+ document.addEventListener('htmx:afterRequest', (e) => {
+  const el = e.detail && e.detail.elt;
+  if (el instanceof HTMLSelectElement && e.detail && e.detail.successful) {
+   el.dataset.prevValue = el.value;
+  }
+ });
  document.addEventListener('input', (e) => {
   const form = e.target && e.target.closest && e.target.closest('form[data-dirty-guard]');
   if (form) form.dataset.dirty = '1';
@@ -257,8 +266,10 @@
  });
  document.addEventListener('submit', (e) => {
   const form = e.target;
-  if (form instanceof HTMLFormElement && form.hasAttribute('data-dirty-guard') && !e.defaultPrevented) {
-   form.dataset.dirty = '0';
+  if (form instanceof HTMLFormElement && form.hasAttribute('data-dirty-guard')) {
+   setTimeout(() => {
+    if (!e.defaultPrevented) form.dataset.dirty = '0';
+   }, 0);
   }
  }, true);
  window.addEventListener('beforeunload', (e) => {

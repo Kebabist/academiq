@@ -194,9 +194,11 @@ def cmd_digest(args):
                                        strong=strong, moderate=moderate)
     for pid, text in results.items():
         if out_dir:
+            import re
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{pid}.digest").write_text(text, encoding="utf-8")
-            print(f"wrote {out_dir}/{pid}.digest")
+            safe_pid = re.sub(r"[^A-Za-z0-9._-]+", "_", pid).strip("._") or "unknown"
+            (out_dir / f"{safe_pid}.digest").write_text(text, encoding="utf-8")
+            print(f"wrote {out_dir}/{safe_pid}.digest")
         else:
             print(text)
             print("=" * 72)

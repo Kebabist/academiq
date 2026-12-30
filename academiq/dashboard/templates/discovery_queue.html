@@ -59,7 +59,7 @@
  <caption class="sr-only">Discovery review queue candidates</caption>
  <thead>
  <tr>
- <th scope="col" class="px-2.5 py-2 w-8"><input type="checkbox" aria-label="Select all on page" onclick="document.querySelectorAll('.view-desktop input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();"></th>
+ <th scope="col" class="px-2.5 py-2 w-8"><input type="checkbox" id="select-all-desktop" aria-label="Select all on page" onclick="document.querySelectorAll('.view-desktop input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();"></th>
  <th scope="col" class="px-2.5 py-2 whitespace-nowrap">ID</th>
  <th scope="col" class="px-2.5 py-2">Candidate</th>
  <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Type / Track</th>
@@ -92,7 +92,7 @@
 </div>
  <div class="view-mobile md:hidden space-y-2">
  <label class="flex items-center gap-2 px-2 py-1 text-xs text-muted">
-  <input type="checkbox" aria-label="Select all candidates on mobile" onclick="document.querySelectorAll('.view-mobile input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();">
+  <input type="checkbox" id="select-all-mobile" aria-label="Select all candidates on mobile" onclick="document.querySelectorAll('.view-mobile input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();">
   Select all on page
  </label>
  {% for c in rows %}
@@ -159,6 +159,12 @@
   }
   mobileInputs.forEach(function (mobileInput) { mobileInput.disabled = !mobile; });
   desktopInputs.forEach(function (desktopInput) { desktopInput.disabled = mobile; });
+  var activeInputs = Array.from(mobile ? mobileInputs : desktopInputs);
+  var allChecked = activeInputs.length > 0 && activeInputs.every(function (el) { return el.checked; });
+  var saDesk = document.getElementById("select-all-desktop");
+  var saMob = document.getElementById("select-all-mobile");
+  if (saDesk) saDesk.checked = !mobile && allChecked;
+  if (saMob) saMob.checked = mobile && allChecked;
   lastMobile = mobile;
   updateSelectedCount();
  }

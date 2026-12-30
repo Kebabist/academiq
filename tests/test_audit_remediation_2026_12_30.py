@@ -901,3 +901,79 @@ class StageCHttpExportsCliAndPerfTests(_TempDbCase):
                 self.assertIn(expected, idx)
         finally:
             conn.close()
+
+    def test_independent_review_followup_fixes(self) -> None:
+        from academiq import backup
+        from academiq.discovery import http as dhttp, store as dstore
+        from academiq.scoring import digest as sc_digest
+        import httpx
+
+        # P1: stale .pre-restore-wal / -shm removed when clean backup replaces safety copy
+        safety = self.db_path.with_name(self.db_path.name + ".pre-restore")
+        stale_wal = self.db_path.with_name(safety.name + "-wal")
+        stale_shm = self.db_path.with_name(safety.name + "-shm")
+        stale_wal.write_bytes(b"stale")
+        stale_shm.write_bytes(b"stale")
+        backup._copy_safety_backup(self.db_path, safety, log=lambda *_: None)
+        self.assertFalse(stale_wal.exists())
+        self.assertFalse(stale_shm.exists())
+
+        # P2-1: whitespace/comma-only allowed_hosts falls back to clean URL hostname
+        conn = dstore.connect(self.db_path)
+        try:
+            ok, err = dstore.add_custom_source(
+                conn, source_id="ws_allow_test", organization="WS Test",
+                urls=["https://example.org/jobs"], connector="official_page",
+                entity_types="scholarship", allowed_hosts=" , , ", resolve_dns=False,
+            )
+            self.assertTrue(ok, err)
+            row = conn.execute("SELECT allowed_hosts FROM discovery_sources WHERE id='ws_allow_test'").fetchone()
+            self.assertEqual(row["allowed_hosts"], "example.org")
+        finally:
+            conn.close()
+
+        # P2-2: update_dedup_index respects entity_type gating
+        conn = dstore.connect(self.db_path)
+        try:
+            idx = dstore.build_dedup_index(conn)
+            cur = conn.execute(
+                "INSERT INTO discovery_candidates (source_id, entity_type, name, url, dedup_key, payload_json, review_status) "
+                "VALUES ('ror', 'scholarship', 'Grant A', 'https://example.org/g1', 'k-g1', ?, 'pending')",
+                ('{"orcid":"0000-0002-1825-0097","doi":"10.1000/xyz"}',),
+            )
+            dstore.update_dedup_index(conn, idx, int(cur.lastrowid))
+            self.assertEqual(idx["cands_by_orcid"], {})
+            self.assertEqual(idx["cands_by_doi"], {})
+            self.assertIn(("scholarship", "https://example.org/g1"), idx["cands_by_url"])
+        finally:
+            conn.close()
+
+        # P2-5: non-ASCII digits and invalid duplicate_of rejected cleanly (no 500)
+        c = TestClient(appmod.app, headers={"Origin": "http://testserver"})
+        self.assertIsNone(appmod._parse_host_hostname("127.0.0.1:²"))
+        conn = dstore.connect(self.db_path)
+        try:
+            cid = conn.execute(
+                "INSERT INTO discovery_candidates (source_id, entity_type, name, url, dedup_key, review_status) "
+                "VALUES ('ror', 'scholarship', 'Grant B', 'https://example.org/g2', 'k-g2', 'pending')"
+            ).lastrowid
+            conn.commit()
+        finally:
+            conn.close()
+        r_dup = c.post(
+            f"/discovery/candidate/{cid}/action",
+            data={"action": "mark_duplicate", "duplicate_of": "²"},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_dup.status_code, 303)
+        self.assertIn("error=", r_dup.headers.get("location", ""))
+
+        # P2-7: safe_dblp_get rejects non-443 ports
+        with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text="ok"))) as hc:
+            _, err_port = sc_digest.safe_dblp_get(hc, "https://api.dblp.org:8443/search/publ/api")
+            self.assertIn("disallowed DBLP URL", err_port)
+
+        # P3-4: malformed bracketed IPv6 / non-numeric port rejected in host allowlist
+        for bad in ("[2001:db8::1]junk", "[::1]:abc", "example.com:abc"):
+            with self.assertRaises(dhttp.HttpError):
+                dhttp.normalize_host_allowlist(bad)

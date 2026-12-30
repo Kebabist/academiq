@@ -49,7 +49,7 @@ class P0IntegrationTests(unittest.TestCase):
         conn = sqlite3.connect(str(self.db))
         deadline_fks = {(r[2], r[3], r[6]) for r in conn.execute(
             "PRAGMA foreign_key_list(program_deadlines)")}
-        self.assertIn(("university_programs", "university_program_id", "CASCADE"), deadline_fks)
+        self.assertIn(("university_programs", "university_program_id", "SET NULL"), deadline_fks)
         self.assertIn(("scholarships", "scholarship_id", "CASCADE"), deadline_fks)
         scholarship_fks = {(r[2], r[3], r[6]) for r in conn.execute(
             "PRAGMA foreign_key_list(scholarships)")}

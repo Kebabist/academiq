@@ -200,11 +200,11 @@ def add_custom_source(
     if not ents:
         return False, "Select at least one valid opportunity category."
     try:
-        allow_tuple = (
-            dhttp.normalize_host_allowlist(allowed_hosts)
-            if allowed_hosts
-            else dhttp.normalize_host_allowlist([urlsplit(u).hostname for u in clean_urls if urlsplit(u).hostname])
-        )
+        allow_tuple = dhttp.normalize_host_allowlist(allowed_hosts) if allowed_hosts else ()
+        if not allow_tuple:
+            allow_tuple = dhttp.normalize_host_allowlist(
+                [urlsplit(u).hostname for u in clean_urls if urlsplit(u).hostname]
+            )
         for u in clean_urls:
             dhttp.validate_fetch_url(u, allowed_hosts=allow_tuple, resolve_dns=resolve_dns)
     except dhttp.HttpError as exc:
@@ -778,26 +778,36 @@ def update_dedup_index(conn: sqlite3.Connection, dedup_index: dict[str, Any], ca
     entry = (s_i, e_i, x_i, rec)
     if row["dedup_key"]:
         dedup_index["cands_by_dedup"].setdefault(row["dedup_key"], []).append(entry)
-    orcid = N.normalize_orcid(p.get("orcid") or p.get("orcid_id") or p.get("ORCID"))
-    if not orcid and "orcid.org/" in (row["url"] or "").lower():
-        orcid = N.normalize_orcid(row["url"])
-    if orcid:
-        dedup_index["cands_by_orcid"].setdefault(orcid, []).append(entry)
-    oa_id = _norm_openalex_id(p.get("openalex_id"))
-    if oa_id:
-        dedup_index["cands_by_oa"].setdefault(oa_id, []).append(entry)
-    s2_id = _norm_s2_id(p.get("semantic_scholar_id"))
-    if s2_id:
-        dedup_index["cands_by_s2"].setdefault(s2_id, []).append(entry)
-    ror_id = _norm_ror_id(p.get("ror_id"))
-    if ror_id:
-        dedup_index["cands_by_ror"].setdefault(ror_id, []).append(entry)
-    doi = _normalize_doi(p.get("doi"))
-    if doi:
-        dedup_index["cands_by_doi"].setdefault(doi, []).append(entry)
-    un = _norm_url(row["url"])
-    if un:
-        dedup_index["cands_by_url"].setdefault((e_i, un), []).append(entry)
+    if e_i == "professor":
+        orcid = N.normalize_orcid(p.get("orcid") or p.get("orcid_id") or p.get("ORCID"))
+        if not orcid and "orcid.org/" in (row["url"] or "").lower():
+            orcid = N.normalize_orcid(row["url"])
+        if orcid:
+            dedup_index["cands_by_orcid"].setdefault(orcid, []).append(entry)
+        oa_id = _norm_openalex_id(p.get("openalex_id"))
+        if oa_id:
+            dedup_index["cands_by_oa"].setdefault(oa_id, []).append(entry)
+        s2_id = _norm_s2_id(p.get("semantic_scholar_id"))
+        if s2_id:
+            dedup_index["cands_by_s2"].setdefault(s2_id, []).append(entry)
+        un = _norm_url(row["url"])
+        if un:
+            dedup_index["cands_by_url"].setdefault((e_i, un), []).append(entry)
+    elif e_i == "university":
+        ror_id = _norm_ror_id(p.get("ror_id"))
+        oa_id = _norm_openalex_id(p.get("openalex_id"))
+        if ror_id:
+            dedup_index["cands_by_ror"].setdefault(ror_id, []).append(entry)
+        if oa_id:
+            dedup_index["cands_by_oa"].setdefault(oa_id, []).append(entry)
+    elif e_i == "research_output":
+        doi = _normalize_doi(p.get("doi"))
+        if doi:
+            dedup_index["cands_by_doi"].setdefault(doi, []).append(entry)
+    elif e_i in ("scholarship", "funding", "internship", "research_position"):
+        un = _norm_url(row["url"])
+        if un:
+            dedup_index["cands_by_url"].setdefault((e_i, un), []).append(entry)
 
 
 def _find_cross_source_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: str,

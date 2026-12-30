@@ -1619,12 +1619,16 @@ def get_professor_university_context(university: str) -> dict[str, Any]:
         return {"deadlines": [], "positions": [], "university_slug": None}
     
     with connect() as conn:
-        # Get upcoming deadlines for this university
+        # Get upcoming deadlines for this university (include orphaned scholarship deadlines)
         deadline_rows = conn.execute(
-            """SELECT pd.*, up.track, up.university, up.program_name
+            """SELECT pd.*,
+                      COALESCE(up.track, 'scholarship') AS track,
+                      COALESCE(NULLIF(up.university, ''), s.university, '') AS university,
+                      COALESCE(NULLIF(up.program_name, ''), s.name, '') AS program_name
                FROM program_deadlines pd
-               JOIN university_programs up ON up.id = pd.university_program_id
-               WHERE LOWER(up.university) = LOWER(?)
+               LEFT JOIN university_programs up ON up.id = pd.university_program_id
+               LEFT JOIN scholarships s ON s.id = pd.scholarship_id
+               WHERE LOWER(COALESCE(NULLIF(up.university, ''), s.university, '')) = LOWER(?)
                  AND (pd.deadline_date IS NULL OR pd.deadline_date >= date('now'))
                ORDER BY pd.deadline_date ASC NULLS LAST
                LIMIT 10""",
@@ -1929,18 +1933,30 @@ def get_upcoming_application_deadlines(limit: int = 8,
     """Next application open/close dates (excludes interviews, results, etc.)."""
     open_ph = ",".join("?" for _ in APPLICATION_OPEN_TYPES)
     close_ph = ",".join("?" for _ in APPLICATION_CLOSE_TYPES)
-    hide_cond, hide_params = _hide_countries_sql("up", include_hidden=include_hidden)
+    hide_up, hide_up_params = _hide_countries_sql("up", include_hidden=include_hidden)
+    hide_sch, hide_sch_params = _hide_countries_sql("s", include_hidden=include_hidden)
+    if hide_up and hide_sch:
+        hide_sql = f"AND ((up.id IS NOT NULL AND {hide_up}) OR (up.id IS NULL AND s.id IS NOT NULL AND {hide_sch}))"
+        hide_params = (*hide_up_params, *hide_sch_params)
+    else:
+        hide_sql = ""
+        hide_params = ()
     with connect() as conn:
         rows = conn.execute(
             f"""SELECT pd.id, pd.deadline_type, pd.deadline_date,
                        pd.deadline_date_confidence, pd.cycle_label,
-                       up.university, up.track, up.program_name, up.location_country
+                       COALESCE(NULLIF(up.university, ''), s.university, '') AS university,
+                       COALESCE(up.track, 'scholarship') AS track,
+                       COALESCE(NULLIF(up.program_name, ''), s.name, '') AS program_name,
+                       COALESCE(NULLIF(up.location_country, ''), s.country, '') AS location_country
                 FROM program_deadlines pd
-                JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN university_programs up ON up.id = pd.university_program_id
+                LEFT JOIN scholarships s ON s.id = pd.scholarship_id
                 WHERE pd.deadline_date IS NOT NULL
                   AND pd.deadline_date >= date('now')
                   AND (pd.deadline_type IN ({close_ph}) OR pd.deadline_type IN ({open_ph}))
-                  {('AND ' + hide_cond) if hide_cond else ''}
+                  AND (up.id IS NOT NULL OR s.id IS NOT NULL)
+                  {hide_sql}
                 ORDER BY pd.deadline_date ASC
                 LIMIT ?""",
             (*APPLICATION_CLOSE_TYPES, *APPLICATION_OPEN_TYPES, *hide_params, limit),

@@ -103,10 +103,22 @@ def normalize_host_allowlist(raw: Any) -> tuple[str, ...]:
             candidate = candidate.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
             if "@" in candidate or "*" in candidate:
                 raise HttpError(0, item, "wildcards and credentials are not allowed in host allowlist")
-            if candidate.startswith("[") and "]" in candidate:
-                host = candidate[1:candidate.index("]")]
+            if candidate.startswith("["):
+                end = candidate.find("]")
+                if end < 0:
+                    raise HttpError(0, item, "invalid bracketed IPv6 host")
+                host = candidate[1:end]
+                rest = candidate[end + 1:]
+                if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit()):
+                    raise HttpError(0, item, "invalid port in allowed host")
+            elif ":" in candidate:
+                if candidate.count(":") > 1:
+                    raise HttpError(0, item, "IPv6 literals in allowed_hosts must be bracketed")
+                host, port = candidate.rsplit(":", 1)
+                if not (port.isascii() and port.isdigit()):
+                    raise HttpError(0, item, "invalid port in allowed host")
             else:
-                host = candidate.split(":", 1)[0]
+                host = candidate
         host = host.strip().lower().rstrip(".")
         if not host or "*" in host or any(ch.isspace() for ch in host):
             raise HttpError(0, item, "invalid allowed host")

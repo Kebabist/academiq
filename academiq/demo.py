@@ -156,12 +156,15 @@ def seed_demo(db_path) -> dict:
 
 def _is_marked_demo(db_path) -> bool:
     import pathlib
-    p = pathlib.Path(db_path)
+    from urllib.parse import quote
+    p = pathlib.Path(db_path).resolve()
     if not p.exists() or p.stat().st_size == 0:
         return False
     conn = None
     try:
-        conn = sqlite3.connect(str(p), timeout=10)
+        uri = "file:" + quote(p.as_posix(), safe="/:") + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=10)
+        conn.execute("PRAGMA query_only=ON")
         row = conn.execute("SELECT value FROM config WHERE key='is_demo'").fetchone()
         return bool(row and str(row[0]) == "1")
     except sqlite3.Error:
@@ -172,6 +175,7 @@ def _is_marked_demo(db_path) -> bool:
 
 
 def reset_db(db_path, *, force: bool = False) -> None:
+    import contextlib
     import pathlib
     import shutil
     p = pathlib.Path(db_path)
@@ -185,11 +189,26 @@ def reset_db(db_path, *, force: bool = False) -> None:
         )
     if not is_demo and force and p.stat().st_size > 0:
         safety = p.with_name(p.name + ".pre-reset")
-        shutil.copy2(p, safety)
         for suffix in ("-wal", "-shm"):
-            side = p.with_name(p.name + suffix)
-            if side.exists():
-                shutil.copy2(side, p.with_name(p.name + ".pre-reset" + suffix))
+            with contextlib.suppress(OSError):
+                p.with_name(p.name + ".pre-reset" + suffix).unlink()
+        try:
+            src_conn = sqlite3.connect(str(p), timeout=10)
+            try:
+                dst_conn = sqlite3.connect(str(safety))
+                try:
+                    with dst_conn:
+                        src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+            finally:
+                src_conn.close()
+        except sqlite3.DatabaseError:
+            shutil.copy2(p, safety)
+            for suffix in ("-wal", "-shm"):
+                side = p.with_name(p.name + suffix)
+                if side.exists():
+                    shutil.copy2(side, p.with_name(p.name + ".pre-reset" + suffix))
     for suffix in ("", "-wal", "-shm"):
         fp = p.with_name(p.name + suffix)
         if fp.exists():

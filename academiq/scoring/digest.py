@@ -62,6 +62,7 @@ def safe_dblp_get(client: httpx.Client, url: str, *, timeout: float = 30.0,
     for _ in range(max_redirects + 1):
         sp = urlsplit(current)
         if (sp.scheme.lower() != "https" or sp.username or sp.password
+                or sp.port not in (None, 443)
                 or (sp.hostname or "").lower() not in _ALLOWED_DBLP_HOSTS):
             return "", f"disallowed DBLP URL: {sp.hostname or current}"
         try:
@@ -152,11 +153,11 @@ def fetch_xml(client: httpx.Client, name: str, *, tries_per_form: int = 4) -> tu
     for form in name_forms(name):
         for attempt in range(tries_per_form):
             host = MIRRORS[min(attempt // 2, len(MIRRORS) - 1)]
-            body = _curl_get(client, query_url(form, host=host))
+            body, err = safe_dblp_get(client, query_url(form, host=host))
             if has_hits(body) and '<hits total="0"' not in body:
                 return body, form
             tried.append(form)
-            if (looks_suspicious_empty(body) or looks_rate_limited(body)) and slept < _RETRY_SLEEP_BUDGET_S:
+            if ("429" in err or looks_suspicious_empty(body) or looks_rate_limited(body)) and slept < _RETRY_SLEEP_BUDGET_S:
                 delay = min(2.0 + 2.0 * attempt, _RETRY_SLEEP_BUDGET_S - slept)
                 time.sleep(delay)
                 slept += delay
@@ -227,7 +228,7 @@ def fetch_digest(prof_id: str, db_path: Path, *, cache_root: Path | None = None,
                  max_age_h: float = 24.0, client: httpx.Client | None = None) -> str:
     """Digest for one professor id. Cached 24h under cache_root/<prof_id>/."""
     own_client = client is None
-    client = client or httpx.Client(timeout=30)
+    client = client or httpx.Client(timeout=30, trust_env=False)
     try:
         strong = strong or set()
         moderate = moderate or set()
@@ -245,7 +246,8 @@ def fetch_digest(prof_id: str, db_path: Path, *, cache_root: Path | None = None,
         name = row[0]
 
         cache_root = cache_root or (Path(db_path).parent / "sources_cache")
-        pdir = cache_root / prof_id.replace("/", "_")
+        safe_pid = re.sub(r"[^A-Za-z0-9._-]+", "_", prof_id).strip("._") or "unknown"
+        pdir = cache_root / safe_pid
         pdir.mkdir(parents=True, exist_ok=True)
         metap, xmlp = pdir / "meta.json", pdir / "dblp.xml"
 

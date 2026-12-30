@@ -557,6 +557,21 @@ def _rebuild_table(
         raise MigrationError(f"Failed rebuilding table '{table}': {exc}") from exc
 
 
+def _safe_create_index(conn: sqlite3.Connection, stmt: str) -> None:
+    """Create an index only if its target table and all simple indexed columns exist."""
+    match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]+)\)", stmt, re.I)
+    if match:
+        tbl, cols_raw = match.group(1), match.group(2)
+        if not _table_exists(conn, tbl):
+            return
+        existing = {r[1].lower() for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        for part in cols_raw.split(","):
+            token = part.strip().split()[0].strip('"`[]').lower()
+            if token and re.fullmatch(r"[a-z_][a-z0-9_]*", token) and token not in existing:
+                return
+    conn.execute(stmt)
+
+
 def _foreign_keys_schema(conn: sqlite3.Connection) -> None:
     """Add missing foreign keys with cascades/set-null by rebuilding tables."""
     _require_tables(conn, "scholarships", "program_deadlines", "university_programs")
@@ -579,10 +594,7 @@ def _foreign_keys_schema(conn: sqlite3.Connection) -> None:
         rebuilt = True
     if rebuilt:
         for stmt in schema.INDEXES:
-            match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", stmt, re.I)
-            if match and not _table_exists(conn, match.group(1)):
-                continue
-            conn.execute(stmt)
+            _safe_create_index(conn, stmt)
 
 
 _RELIABLE_DISCOVERY_SOURCES = (

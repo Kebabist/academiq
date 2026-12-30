@@ -93,7 +93,7 @@ def _parse_host_hostname(host_header: str | None) -> str | None:
             return None
         hostname = val[1:end]
         rest = val[end + 1:]
-        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+        if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit()):
             return None
         try:
             ip = ipaddress.ip_address(hostname)
@@ -104,7 +104,7 @@ def _parse_host_hostname(host_header: str | None) -> str | None:
         return None
     if ":" in val:
         hostname, port = val.rsplit(":", 1)
-        if not port.isdigit():
+        if not (port.isascii() and port.isdigit()):
             return None
     else:
         hostname = val
@@ -154,15 +154,16 @@ async def local_only_and_security_guard(request: Request, call_next):
         blocked = False
         if expected is None:
             blocked = True
-        elif has_fetch_site and fetch_site != "same-origin":
-            blocked = True
-        elif origin is not None:
-            blocked = origin.strip().lower() == "null" or _origin_tuple(origin) != expected
-        elif referer is not None:
-            blocked = _origin_tuple(referer) != expected
-        elif not has_fetch_site:
-            # Fail closed when Sec-Fetch-Site, Origin, and Referer are all absent.
-            blocked = True
+        else:
+            if has_fetch_site and fetch_site != "same-origin":
+                blocked = True
+            if origin is not None and (origin.strip().lower() == "null" or _origin_tuple(origin) != expected):
+                blocked = True
+            if referer is not None and _origin_tuple(referer) != expected:
+                blocked = True
+            if not has_fetch_site and origin is None and referer is None:
+                # Fail closed when Sec-Fetch-Site, Origin, and Referer are all absent.
+                blocked = True
         if blocked:
             return _apply_security_headers(JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403))
 
@@ -1767,7 +1768,13 @@ async def discovery_candidate_action(request: Request, candidate_id: int):
             return _error_redirect(f"/discovery/candidate/{candidate_id}", "Name cannot be empty.")
         res = dstore.review_action(db.db_path(), candidate_id, "edit", edits=edits)
     else:
-        dup = int(duplicate_of) if duplicate_of.strip().isdigit() else None
+        dup_raw = duplicate_of.strip()
+        if dup_raw:
+            if not (dup_raw.isascii() and dup_raw.isdigit() and int(dup_raw) > 0):
+                return _error_redirect(f"/discovery/candidate/{candidate_id}", "duplicate_of must be a positive candidate ID.")
+            dup = int(dup_raw)
+        else:
+            dup = None
         res = dstore.review_action(db.db_path(), candidate_id, action, note=note,
                                    reviewer="dashboard", merge_target=merge_target or None, duplicate_of=dup)
     if not res.get("ok"):
@@ -1779,7 +1786,7 @@ async def discovery_candidate_action(request: Request, candidate_id: int):
 def discovery_queue_bulk_action(request: Request, action: str = Form(...), note: str = Form(""),
                                candidate_ids: list[str] = Form(default=[])):
     _local_only(request)
-    ids = [int(x) for x in candidate_ids if str(x).strip().isdigit()]
+    ids = [int(x) for x in candidate_ids if str(x).strip().isascii() and str(x).strip().isdigit()]
     if not ids:
         return _error_redirect("/discovery/queue", "No candidates selected.")
     if action not in ("approve", "reject", "defer"):

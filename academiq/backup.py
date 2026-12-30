@@ -257,6 +257,9 @@ def _copy_safety_backup(db: Path, safety: Path, log) -> None:
         finally:
             src_conn.close()
         os.replace(safe_tmp, safety)
+        for suffix in ("-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                db.with_name(safety.name + suffix).unlink()
         for _, tmp_side in staged_sides:
             with contextlib.suppress(OSError):
                 tmp_side.unlink()
@@ -278,8 +281,12 @@ def _copy_safety_backup(db: Path, safety: Path, log) -> None:
         shutil.copy2(db, safe_tmp)
         os.replace(safe_tmp, safety)
         for suffix, tmp_side in staged_sides:
+            dst_side = db.with_name(safety.name + suffix)
             if tmp_side.exists():
-                os.replace(tmp_side, db.with_name(safety.name + suffix))
+                os.replace(tmp_side, dst_side)
+            else:
+                with contextlib.suppress(OSError):
+                    dst_side.unlink()
         log(f"Safety copy (raw, source unreadable by SQLite: {exc}): {safety}")
     except Exception:
         with contextlib.suppress(OSError):
