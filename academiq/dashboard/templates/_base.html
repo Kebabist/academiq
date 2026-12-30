@@ -22,9 +22,14 @@
  <script src="/static/vendor/htmx.min.js"></script>
  <script defer src="/static/vendor/alpine-cdn.min.js"></script>
 </head>
-<body class="bg-bg text-ink min-h-screen antialiased" x-data="{ open: false }">
+<body class="bg-bg text-ink min-h-screen antialiased" x-data="{ open: false }" hx-indicator="#htmx-indicator">
  <a class="skip-link" href="#main-content">Skip to main content</a>
  <div id="htmx-indicator" class="htmx-indicator fixed top-0 left-0 right-0 h-0.5 bg-accent z-[60]"></div>
+ <div id="htmx-error-banner" hidden role="alert"
+  class="fixed bottom-4 right-4 z-[70] max-w-sm rounded-xl border border-[rgb(var(--pd-danger)/0.4)] bg-surface px-4 py-3 text-sm pd-danger shadow-lg flex items-start gap-2">
+  <span id="htmx-error-text" class="flex-1">Request failed.</span>
+  <button type="button" onclick="this.parentElement.hidden = true" aria-label="Dismiss error" class="text-muted hover:text-ink px-1">&times;</button>
+ </div>
 
  {% set nav_groups = [
  ('Research', [('/', 'Overview'), ('/professors', 'Professors'), ('/universities', 'Universities'), ('/tiers', 'Tier board'), ('/map', 'Map'), ('/positions', 'Positions'), ('/deadlines', 'Deadlines'), ('/scholarships', 'Scholarships'), ('/internships', 'Internships'), ('/scholarship-links', 'Scholarship links')]),
@@ -157,48 +162,110 @@
  </div>
 
  <script>
+ function showUiError(msg) {
+  const box = document.getElementById('htmx-error-banner');
+  const txt = document.getElementById('htmx-error-text');
+  if (txt) txt.textContent = msg || 'Request failed. Please try again.';
+  if (box) box.hidden = false;
+ }
+ async function postHiddenSettings(body) {
+  try {
+   const r = await fetch('/settings/hidden-countries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+   });
+   if (!r.ok) {
+    showUiError('Could not update hidden countries (HTTP ' + r.status + ').');
+    return;
+   }
+   location.reload();
+  } catch (err) {
+   showUiError('Network error while updating hidden countries.');
+  }
+ }
  async function hideCountry(name) {
- name = (name || '').trim();
- if (!name) return;
- const current = {{ get_hidden_countries()|tojson }};
- if (current.some(c => c.toLowerCase() === name.toLowerCase())) { location.reload(); return; }
- await fetch('/settings/hidden-countries', {
- method: 'POST',
- headers: { 'Content-Type': 'application/json' },
- body: JSON.stringify({ countries: [...current, name] }),
- });
- location.reload();
+  name = (name || '').trim();
+  if (!name) return;
+  const current = {{ get_hidden_countries()|tojson }};
+  if (current.some(c => c.toLowerCase() === name.toLowerCase())) { location.reload(); return; }
+  await postHiddenSettings({ countries: [...current, name] });
  }
  async function removeHiddenCountry(country) {
- const current = {{ get_hidden_countries()|tojson }};
- await fetch('/settings/hidden-countries', {
- method: 'POST',
- headers: { 'Content-Type': 'application/json' },
- body: JSON.stringify({ countries: current.filter(c => c !== country) }),
- });
- location.reload();
+  const current = {{ get_hidden_countries()|tojson }};
+  await postHiddenSettings({ countries: current.filter(c => c !== country) });
  }
  async function toggleShowHidden() {
- await fetch('/settings/hidden-countries', {
- method: 'POST',
- headers: { 'Content-Type': 'application/json' },
- body: JSON.stringify({ show_hidden: {{ 'false' if get_show_hidden() else 'true' }} }),
- });
- location.reload();
+  await postHiddenSettings({ show_hidden: {{ 'false' if get_show_hidden() else 'true' }} });
  }
  document.addEventListener('submit', (e) => {
- const form = e.target;
- if (!(form instanceof HTMLFormElement)) return;
- if (form.dataset.submitting === '1') { e.preventDefault(); return; }
- form.dataset.submitting = '1';
- const submitter = e.submitter;
- if (submitter) setTimeout(() => { submitter.disabled = true; }, 0);
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  if (e.defaultPrevented) return;
+  const method = (form.getAttribute('method') || 'get').toLowerCase();
+  if (method === 'get') return;
+  if (form.hasAttribute('hx-post') || form.hasAttribute('hx-get') || form.hasAttribute('hx-put') || form.hasAttribute('hx-delete')) return;
+  const dirtySibling = document.querySelector('form[data-dirty-guard][data-dirty="1"]');
+  if (dirtySibling && dirtySibling !== form) {
+   if (!confirm('You have unsaved changes in the main form. Leave and discard them?')) {
+    e.preventDefault();
+    return;
+   }
+   dirtySibling.dataset.dirty = '0';
+  }
+  if (form.dataset.submitting === '1') { e.preventDefault(); return; }
+  const submitter = e.submitter;
+  setTimeout(() => {
+   if (e.defaultPrevented) return;
+   form.dataset.submitting = '1';
+   if (submitter) submitter.disabled = true;
+  }, 0);
  });
  window.addEventListener('pageshow', () => {
- document.querySelectorAll('form[data-submitting]').forEach((form) => {
- delete form.dataset.submitting;
- form.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = false; });
+  document.querySelectorAll('form[data-submitting]').forEach((form) => {
+   delete form.dataset.submitting;
+   form.querySelectorAll('button[type="submit"], button:not([type])').forEach((b) => { b.disabled = false; });
+  });
  });
+ document.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (el instanceof HTMLSelectElement) el.dataset.prevValue = el.value;
+ });
+ document.addEventListener('htmx:responseError', (e) => {
+  const xhr = e.detail && e.detail.xhr;
+  const code = xhr ? xhr.status : 0;
+  showUiError('Action failed (HTTP ' + code + '). Please check your input and retry.');
+  const el = e.detail && e.detail.elt;
+  if (el instanceof HTMLSelectElement && el.dataset.prevValue !== undefined) {
+   el.value = el.dataset.prevValue;
+  }
+ });
+ document.addEventListener('htmx:sendError', (e) => {
+  showUiError('Network error. Could not reach the local server.');
+  const el = e.detail && e.detail.elt;
+  if (el instanceof HTMLSelectElement && el.dataset.prevValue !== undefined) {
+   el.value = el.dataset.prevValue;
+  }
+ });
+ document.addEventListener('input', (e) => {
+  const form = e.target && e.target.closest && e.target.closest('form[data-dirty-guard]');
+  if (form) form.dataset.dirty = '1';
+ });
+ document.addEventListener('change', (e) => {
+  const form = e.target && e.target.closest && e.target.closest('form[data-dirty-guard]');
+  if (form) form.dataset.dirty = '1';
+ });
+ document.addEventListener('submit', (e) => {
+  const form = e.target;
+  if (form instanceof HTMLFormElement && form.hasAttribute('data-dirty-guard') && !e.defaultPrevented) {
+   form.dataset.dirty = '0';
+  }
+ }, true);
+ window.addEventListener('beforeunload', (e) => {
+  if (document.querySelector('form[data-dirty-guard][data-dirty="1"]')) {
+   e.preventDefault();
+   e.returnValue = '';
+  }
  });
  document.addEventListener('keydown', (e) => {
  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {

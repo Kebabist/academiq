@@ -367,6 +367,7 @@ templates.env.filters["days_until"] = _days_until
 from ..discovery.normalize import safe_href as _safe_href, safe_mailto as _safe_mailto
 templates.env.filters["safe_href"] = _safe_href
 templates.env.filters["safe_mailto"] = _safe_mailto
+templates.env.filters["path_seg"] = lambda value: quote(str(value or ""), safe="")
 templates.env.globals["today"] = date.today().isoformat()
 templates.env.globals["STATUS_TAXONOMY"] = STATUS_TAXONOMY
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
@@ -1736,6 +1737,7 @@ def discovery_queue_page(request: Request):
         "track_labels": dstore.DEGREE_TRACK_LABELS,
         "opportunity_labels": {"active": "Active (excl. expired)", **dstore.OPPORTUNITY_STATUS_LABELS},
         "error": qp.get("error", ""),
+        "ran": qp.get("ran", ""),
     })
 
 

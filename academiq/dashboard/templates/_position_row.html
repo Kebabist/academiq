@@ -22,8 +22,8 @@
  <td class="px-4 py-2.5">{{ rec_badge(p.recommendation) }}</td>
  <td class="px-4 py-2.5 tabular-nums">{{ p.score if p.score is not none else '-' }}</td>
  <td class="px-4 py-2.5 whitespace-nowrap text-xs tabular-nums">
- {{ p.deadline }}
- {% set dd = p.deadline|days_until %}
+ {{ p.deadline or '-' }}
+ {% set dd = p.deadline|days_until if p.deadline else none %}
  {% if dd is not none and dd >= 0 and p.status != 'expired' %}
  <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full font-medium
  {{ 'bg-[rgb(var(--pd-danger)/0.12)] pd-danger ' if dd <= 7
@@ -33,7 +33,7 @@
  </td>
  <td class="px-4 py-2.5">
  {% if p.professor_id %}
- <a href="/professor/{{ p.professor_id }}" class="text-sm hover:text-accent">{{ p.professor_name }}</a>
+ <a href="/professor/{{ p.professor_id|path_seg }}" class="text-sm hover:text-accent">{{ p.professor_name or p.professor_id }}</a>
  {% elif p.professor_name %}
  <span class="text-sm">{{ p.professor_name }}</span>
  {% else %}

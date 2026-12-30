@@ -13,7 +13,7 @@
  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-surface2 text-muted">{{ it.mode or 'on-site' }}</span>
  {% if it.archived %}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[rgb(var(--pd-danger)/0.12)] pd-danger ">Archived</span>{% endif %}
  <span class="flex-1"></span>
- <form method="post" action="/internships/{{ it.id|urlencode }}/archive">
+ <form method="post" action="/internships/{{ it.id|path_seg }}/archive">
  <input type="hidden" name="archived" value="{{ '0' if it.archived else '1' }}">
  <input type="hidden" name="next" value="/internships">
  <button type="submit" class="h-8 px-3 rounded-lg border border-line text-xs hover:border-accent/60">{{ 'Restore internship' if it.archived else 'Archive internship' }}</button>
@@ -22,7 +22,7 @@
 
 {{ alert(error, saved) }}
 
-<form method="post" action="/internships/{{ it.id|urlencode }}/update" class="space-y-4 max-w-5xl">
+<form method="post" action="/internships/{{ it.id|path_seg }}/update" data-dirty-guard class="space-y-4 max-w-5xl">
  <input type="hidden" name="version" value="{{ it.version or '' }}">
  {% set v = it %}
  {% include "_internship_fields.html" %}

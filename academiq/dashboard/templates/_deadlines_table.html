@@ -70,7 +70,7 @@
  </td>
  <td class="px-4 py-2 max-w-[16rem]">
  {% if d.university %}
- <a href="/university/{{ d.university|lower|urlencode }}" class="font-medium hover:text-accent truncate block">{{ d.university }}</a>
+ <a href="/university/{{ d.university|lower|path_seg }}" class="font-medium hover:text-accent truncate block">{{ d.university }}</a>
  {% else %}
  <span class="text-muted">University not recorded</span>
  {% endif %}

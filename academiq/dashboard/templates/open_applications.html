@@ -13,11 +13,15 @@
  <div class="px-4 py-3 flex flex-wrap items-start justify-between gap-2">
  <div class="min-w-0">
  {% if o.kind == 'scholarship' %}
- <a href="/scholarships/{{ o.scholarship_id|urlencode }}" class="font-semibold hover:text-accent">{{ o.name or 'Scholarship' }}</a>
+ <a href="/scholarships/{{ o.scholarship_id|path_seg }}" class="font-semibold hover:text-accent">{{ o.name or 'Scholarship' }}</a>
  <span class="text-muted"> &middot; {{ o.location_country or '-' }}</span>
  <div class="text-sm mt-0.5">{{ o.university or 'Scholarship' }}{% if o.application_status %} &middot; {{ SCH_STATUS_LABELS.get(o.application_status, o.application_status) }}{% endif %}</div>
  {% else %}
- <a href="/university/{{ o.university|lower|urlencode }}" class="font-semibold hover:text-accent">{{ o.university }}</a>
+ {% if o.university %}
+ <a href="/university/{{ o.university|lower|path_seg }}" class="font-semibold hover:text-accent">{{ o.university }}</a>
+ {% else %}
+ <span class="font-semibold text-muted">University not recorded</span>
+ {% endif %}
  <span class="text-muted"> &middot; {{ o.location_country or '-' }}</span>
  <div class="text-sm mt-0.5">{{ o.program_name or o.track or 'program' }}</div>
  {% endif %}
@@ -63,7 +67,7 @@
  {% if o.visa_notes %}<p class="mt-2 whitespace-pre-line">{{ o.visa_notes }}</p>{% endif %}
  {% if o.source_urls %}
  <p class="mt-2 text-xs text-muted break-all">
- {% for u in o.source_urls.split(';') %}{% if u.strip() %}{% set _ou = u.strip()|safe_href %}{% if _ou %}
+ {% for u in o.source_urls.replace('|', ';').replace('\n', ';').split(';') %}{% if u.strip() %}{% set _ou = u.strip()|safe_href %}{% if _ou %}
  <a href="{{ _ou }}" target="_blank" rel="noopener" class="text-accent hover:underline">{{ u.strip() }}</a>{{ '; ' if not loop.last }}
  {% endif %}{% endif %}{% endfor %}
  </p>

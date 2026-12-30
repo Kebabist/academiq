@@ -39,7 +39,7 @@
  <ul class="divide-y divide-line -m-4">
  {% for u in results.universities[:8] %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface2/50">
- <a href="/university/{{ u.university|lower|urlencode }}" class="font-medium hover:text-accent">{{ u.university }}</a>
+ <a href="/university/{{ u.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ u.university }}</a>
  <span class="text-xs text-muted">{{ u.track|track_label if u.track else '' }} {{ '· funding: '~u.funding_confidence if u.funding_confidence }}</span>
  </li>
  {% endfor %}
@@ -54,7 +54,7 @@
  {% set dd = d.deadline_date|days_until %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface2/50">
  <div>
- <a href="/university/{{ d.university|lower|urlencode }}" class="font-medium hover:text-accent">{{ d.university }}</a>
+ <a href="/university/{{ d.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ d.university }}</a>
  <span class="text-xs text-muted ml-2">{{ d.track }} &middot; {{ d.deadline_type or 'deadline' }}</span>
  </div>
  <span class="text-xs text-muted tabular-nums whitespace-nowrap">{{ d.deadline_date }}{% if dd is not none and dd >= 0 %} ({{ dd }}d){% endif %}</span>

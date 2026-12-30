@@ -7,7 +7,7 @@
 {% block content %}
 {{ page_header("New internship", "Stored in the SQLite internships table", back_href="/internships", back_label="Internships") }}
 {{ alert(error) }}
-<form method="post" action="/internships/create" class="space-y-4 max-w-5xl">
+<form method="post" action="/internships/create" data-dirty-guard class="space-y-4 max-w-5xl">
  <input type="hidden" name="submission_token" value="{{ submission_token or '' }}">
  {% set v = values %}
  {% include "_internship_fields.html" %}

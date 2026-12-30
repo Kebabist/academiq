@@ -101,6 +101,7 @@
  async loadSemesters() {
  if (!this.program) { this.semesters = []; return; }
  const r = await fetch(`/applications/program-semesters?program_id=${encodeURIComponent(this.program)}`);
+ if (!r.ok) { showUiError('Could not load program semesters.'); this.semesters = []; return; }
  this.semesters = (await r.json()).semesters || [];
  },
  async loadAutofill() {
@@ -108,10 +109,11 @@
  u.searchParams.set('program_id', this.program);
  if (this.semester) u.searchParams.set('semester', this.semester);
  const r = await fetch(u);
- this.autofill = r.ok ? await r.json() : null;
+ if (!r.ok) { showUiError('Could not load program autofill.'); this.autofill = null; return; }
+ this.autofill = await r.json();
  }
  }" x-init="program = $el.dataset.program || ''; semester = $el.dataset.semester || ''; loadSemesters()">
- <h4 class="text-xs uppercase tracking-wide text-muted mb-2">Details</h4>
+ <h3 class="text-xs uppercase tracking-wide text-muted mb-2">Details</h3>
  <form method="post" action="/applications/{{ a.id }}/update" class="space-y-2">
  <input name="name" value="{{ a.name }}" required placeholder="Name" class="w-full {{ inp }}">
  <select name="program_id" x-model="program" @change="semester=''; loadSemesters()" class="w-full {{ inp }}">
@@ -138,7 +140,7 @@
  </div>
 
  <div>
- <h4 class="text-xs uppercase tracking-wide text-muted mb-2">Related professors</h4>
+ <h3 class="text-xs uppercase tracking-wide text-muted mb-2">Related professors</h3>
  {% if a.professors %}
  <div class="flex flex-wrap gap-1 mb-2">
  {% for pr in a.professors %}
@@ -157,7 +159,7 @@
  x-data="{ q: '', opts: [] }">
  <input name="professor_id" list="prof-options-{{ a.id }}" placeholder="Add professor&hellip;" required
  class="w-44 {{ inp }}" x-model="q"
- @input.debounce.300ms="if (q.length >= 2) { const r = await fetch(`/applications/prof-search?q=${encodeURIComponent(q)}`); opts = (await r.json()).profs || []; }">
+ @input.debounce.300ms="if (q.length >= 2) { const r = await fetch(`/applications/prof-search?q=${encodeURIComponent(q)}`); if (r.ok) { opts = (await r.json()).profs || []; } }">
  <datalist id="prof-options-{{ a.id }}">
  <template x-for="p in opts" :key="p.id">
  <option :value="p.id" x-text="p.professor + ' - ' + p.university"></option>
@@ -168,7 +170,7 @@
  </div>
 
  <div>
- <h4 class="text-xs uppercase tracking-wide text-muted mb-2">Events</h4>
+ <h3 class="text-xs uppercase tracking-wide text-muted mb-2">Events</h3>
  <ul class="space-y-1 text-sm">
  {% for e in a.events %}
  <li class="flex items-center gap-2">

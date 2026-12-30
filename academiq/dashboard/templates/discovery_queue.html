@@ -12,6 +12,7 @@
  </div>
 </div>
 {% if error %}<div class="pd-banner pd-banner-error" role="alert">{{ error }}</div>{% endif %}
+{% if ran %}<div class="pd-banner pd-banner-ok" role="status">{{ ran }}</div>{% endif %}
 
 <form method="get" action="/discovery/queue" class="pd-toolbar" aria-label="Filter candidates">
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full">
@@ -50,13 +51,14 @@
  <button type="submit" name="action" value="defer" class="pd-btn">Defer</button>
  <label for="bulk-note" class="sr-only">Note for the selected candidates</label>
  <input id="bulk-note" type="text" name="note" placeholder="Optional note for review history" class="flex-1 min-w-[12rem]">
+ <span class="text-xs text-muted" id="bulk-selected-count">0 selected</span>
  <span class="text-xs text-muted">Each button changes only the ticked rows.</span>
  </div>
  <div class="view-desktop hidden md:block overflow-x-auto border border-line rounded-xl bg-surface" tabindex="0" role="region" aria-label="Candidates table, scrollable">
  <table class="w-full text-sm min-w-[64rem]">
  <thead>
  <tr>
- <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Select all on page" onclick="document.querySelectorAll('input[name=candidate_ids]').forEach(c=>c.checked=this.checked)"></th>
+ <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Select all on page" onclick="document.querySelectorAll('.view-desktop input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();"></th>
  <th class="px-3 py-2">ID</th><th class="px-3 py-2">Candidate</th><th class="px-3 py-2">Type</th><th class="px-3 py-2">Track</th><th class="px-3 py-2">Deadline / State</th><th class="px-3 py-2">Source</th><th class="px-3 py-2">Country</th><th class="px-3 py-2">Match or duplicate</th><th class="px-3 py-2">Relevance</th><th class="px-3 py-2">Review</th><th class="px-3 py-2">Discovered</th>
  </tr></thead>
  <tbody>
@@ -84,6 +86,10 @@
  </table>
 </div>
  <div class="view-mobile md:hidden space-y-2">
+ <label class="flex items-center gap-2 px-2 py-1 text-xs text-muted">
+  <input type="checkbox" aria-label="Select all candidates on mobile" onclick="document.querySelectorAll('.view-mobile input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();">
+  Select all on page
+ </label>
  {% for c in rows %}
  {% set rel = c.relevance or {} %}
  {% set tags = (rel.research_tags or {}) %}
@@ -120,32 +126,45 @@
 <script>
 (function () {
  var mobileQuery = window.matchMedia("(max-width: 767px)");
+ var lastMobile = null;
+ function updateSelectedCount() {
+  var badge = document.getElementById("bulk-selected-count");
+  if (!badge) return;
+  var n = document.querySelectorAll("input[name='candidate_ids']:not(:disabled):checked").length;
+  badge.textContent = n + " selected";
+ }
+ window._updateSelectedCount = updateSelectedCount;
  function syncCandidateInputs() {
- var mobile = mobileQuery.matches;
- var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
- var mobileInputs = document.querySelectorAll(".view-mobile input[name='candidate_ids']");
- var desktopByValue = new Map();
- desktopInputs.forEach(function (input) { desktopByValue.set(input.value, input); });
- mobileInputs.forEach(function (mobileInput) {
- var desktopInput = desktopByValue.get(mobileInput.value);
- if (desktopInput) {
- if (mobile) {
- mobileInput.checked = mobileInput.checked || desktopInput.checked;
- } else {
- desktopInput.checked = desktopInput.checked || mobileInput.checked;
+  var mobile = mobileQuery.matches;
+  var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
+  var mobileInputs = document.querySelectorAll(".view-mobile input[name='candidate_ids']");
+  var desktopByValue = new Map();
+  desktopInputs.forEach(function (input) { desktopByValue.set(input.value, input); });
+  if (lastMobile !== null && lastMobile !== mobile) {
+   mobileInputs.forEach(function (mobileInput) {
+    var desktopInput = desktopByValue.get(mobileInput.value);
+    if (desktopInput) {
+     if (mobile) {
+      mobileInput.checked = desktopInput.checked;
+     } else {
+      desktopInput.checked = mobileInput.checked;
+     }
+    }
+   });
+  }
+  mobileInputs.forEach(function (mobileInput) { mobileInput.disabled = !mobile; });
+  desktopInputs.forEach(function (desktopInput) { desktopInput.disabled = mobile; });
+  lastMobile = mobile;
+  updateSelectedCount();
  }
- }
- mobileInput.disabled = !mobile;
+ document.addEventListener("change", function (e) {
+  if (e.target && e.target.name === "candidate_ids") updateSelectedCount();
  });
- desktopInputs.forEach(function (desktopInput) {
- desktopInput.disabled = mobile;
- });
- }
  syncCandidateInputs();
  if (typeof mobileQuery.addEventListener === "function") {
- mobileQuery.addEventListener("change", syncCandidateInputs);
+  mobileQuery.addEventListener("change", syncCandidateInputs);
  } else if (typeof mobileQuery.addListener === "function") {
- mobileQuery.addListener(syncCandidateInputs);
+  mobileQuery.addListener(syncCandidateInputs);
  }
  window.addEventListener("resize", syncCandidateInputs);
 })();

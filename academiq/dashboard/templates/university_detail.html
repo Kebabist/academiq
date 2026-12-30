@@ -5,7 +5,7 @@
 
 {% block content %}
 {% call page_header(u.university, u.location_country or "", back_href="/universities", back_label="All universities") %}
- <form method="post" action="/university/{{ u.normalized_name|urlencode }}/favorite">
+ <form method="post" action="/university/{{ u.normalized_name|path_seg }}/favorite">
  <button type="submit" aria-label="{{ 'Remove from favorites' if is_fav else 'Add to favorites' }}"
  class="pd-btn pd-btn-sm {{ 'border-[rgb(var(--pd-warn)/0.6)] bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if is_fav else '' }}">
  {{ icon('star' if is_fav else 'star-outline', 'pd-icon-sm') }} {{ 'Favorited' if is_fav else 'Favorite' }}

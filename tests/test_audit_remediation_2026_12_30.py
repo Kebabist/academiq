@@ -715,3 +715,50 @@ class StageA5ApiValidationAndDiscoveryStateTests(_TempDbCase):
         json_r = c.get("/does-not-exist-404", headers={"Accept": "application/json"})
         self.assertEqual(json_r.status_code, 404)
         self.assertEqual(json_r.json()["detail"], "Not Found")
+
+
+class StageA6FrontendContractsTests(_TempDbCase):
+    def test_p1_12_to_p1_16_and_p2_05_p2_12_template_contracts(self) -> None:
+        from academiq.discovery import store as dstore
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO positions(id, title, institution, track, status, deadline, professor_name) "
+                "VALUES ('POS-NULL-1', 'Null Fields Pos', 'Test U', 'phd', 'open', NULL, NULL)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        dconn = dstore.connect(self.db_path)
+        try:
+            dstore.seed_sources(dconn)
+            rid = dstore.start_run(dconn, "ror", "ror", "x", "manual")
+            cid, _ = dstore.stage_candidate(dconn, {
+                "entity_type": "scholarship", "external_id": None, "name": "Null Ext Schol",
+                "country": "Germany", "url": "https://example.org/s", "confidence": 0.6,
+            }, "ror", rid, "2026-12-30", {}, {"match_confidence": "new", "matched_entity_type": None, "matched_entity_id": None, "match_reason": "new", "duplicate_of": None})
+        finally:
+            dconn.close()
+
+        c = TestClient(appmod.app, client=("127.0.0.1", 50050), base_url="http://127.0.0.1:8000")
+        # P1-13: applications URL input is not gated behind x-show
+        apps_html = c.get("/applications").text
+        self.assertNotIn('x-show="autofill && autofill.department_url"', apps_html)
+        # P1-14: discovery_queue sync does not OR-merge hidden inputs
+        dq_html = c.get("/discovery/queue?ran=Bulk+approve%3A+1+done").text
+        self.assertNotIn("mobileInput.checked || desktopInput.checked", dq_html)
+        self.assertIn("Bulk approve: 1 done", dq_html)  # P2-05 ran banner rendered
+        # P1-15: path_seg escapes slashes cleanly
+        self.assertEqual(appmod.templates.env.filters["path_seg"]("a/b c"), "a%2Fb%20c")
+        # P1-16: no nested <a> inside <button> on /country/{name}
+        ct_html = c.get("/country/United%20States").text
+        self.assertNotIn("@click.stop", ct_html)
+        # P2-12: no literal None for null position fields or null external_id
+        pos_html = c.get("/positions").text
+        self.assertIn("Null Fields Pos", pos_html)
+        self.assertNotIn(">None<", pos_html.replace("\n", "").replace(" ", ""))
+        cand_html = c.get(f"/discovery/candidate/{cid}").text
+        self.assertNotIn("font-mono text-xs\">None<", cand_html)
+        # P2-10: dirty guard wired on scholarship_detail and discovery_candidate
+        self.assertIn("data-dirty-guard", cand_html)

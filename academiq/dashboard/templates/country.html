@@ -51,14 +51,14 @@
  {% if unis %}
  <div class="space-y-2">
  {% for uni_name, progs in unis.items() %}
- {% set slug = uni_name|lower|urlencode %}
+ {% set slug = uni_name|lower|path_seg %}
  <div class="border border-line rounded-lg px-3 py-2" x-data="{ open: false }">
- <button type="button" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" class="w-full flex items-center gap-3 text-left min-w-0">
- <a href="/university/{{ slug }}" class="font-medium hover:text-accent min-w-0 break-words" @click.stop>{{ uni_name }}</a>
+ <div class="w-full flex items-center gap-3 min-w-0">
+ <a href="/university/{{ slug }}" class="font-medium hover:text-accent min-w-0 break-words">{{ uni_name }}</a>
  <span class="hidden sm:block text-xs text-muted flex-1 truncate min-w-0">{{ progs[0].program_name or '' }}</span>
  <span class="text-xs text-muted tabular-nums shrink-0">{{ progs|length }}p</span>
- <span class="text-muted inline-flex transition-transform shrink-0" :class="open && 'rotate-90'">{{ icon('chevron', 'pd-icon-sm') }}</span>
- </button>
+ <button type="button" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" aria-label="Toggle program details for {{ uni_name }}" class="p-1 rounded text-muted hover:text-ink inline-flex transition-transform shrink-0" :class="open && 'rotate-90'">{{ icon('chevron', 'pd-icon-sm') }}</button>
+ </div>
  <div x-show="open" x-cloak class="mt-2 space-y-2 text-sm border-t border-line pt-2">
  {% for prog in progs %}
  <div class="flex flex-wrap items-center gap-2">
@@ -115,6 +115,6 @@
 </div>
 
 {% if show_hidden %}
-<p class="text-xs text-muted mt-3">Including hidden countries &middot; <a href="/country/{{ c.country|urlencode }}" class="text-accent hover:underline">apply hiding</a></p>
+<p class="text-xs text-muted mt-3">Including hidden countries &middot; <a href="/country/{{ c.country|path_seg }}" class="text-accent hover:underline">apply hiding</a></p>
 {% endif %}
 {% endblock %}
