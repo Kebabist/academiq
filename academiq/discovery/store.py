@@ -50,6 +50,7 @@ ENTITY_TYPES = list(ENTITY_LABELS)
 def connect(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -260,8 +261,24 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
         return False, "Source not found."
     if not src.get("is_custom"):
         return False, "Built-in registry sources cannot be deleted; disable the source instead."
-    conn.execute("DELETE FROM discovery_sources WHERE id=? AND is_custom=1", (source_id,))
-    conn.commit()
+    try:
+        cand_ids = [
+            r[0] for r in conn.execute(
+                "SELECT id FROM discovery_candidates WHERE source_id=?", (source_id,)
+            ).fetchall()
+        ]
+        if cand_ids:
+            ph = ",".join("?" for _ in cand_ids)
+            conn.execute(f"DELETE FROM discovery_claims WHERE candidate_id IN ({ph})", cand_ids)
+            conn.execute(f"DELETE FROM discovery_review_history WHERE candidate_id IN ({ph})", cand_ids)
+        conn.execute("DELETE FROM discovery_candidates WHERE source_id=?", (source_id,))
+        conn.execute("DELETE FROM discovery_source_documents WHERE source_id=?", (source_id,))
+        conn.execute("DELETE FROM discovery_runs WHERE source_id=?", (source_id,))
+        conn.execute("DELETE FROM discovery_sources WHERE id=? AND is_custom=1", (source_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return True, f"Deleted custom source '{source_id}'."
 
 
@@ -301,6 +318,8 @@ def update_source(
     eff_allow: tuple[str, ...] | None = None
     if allowed_hosts is not None:
         eff_allow = dhttp.normalize_host_allowlist(allowed_hosts)
+        if src.get("connector") in ("official_page", "rss_feed") and not eff_allow:
+            raise ValueError("allowed_hosts cannot be empty for official_page or rss_feed sources.")
         cfg["allowed_hosts"] = list(eff_allow)
         sets.append("allowed_hosts=?"); params.append(",".join(eff_allow))
         cfg_dirty = True
@@ -738,6 +757,49 @@ def build_dedup_index(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def update_dedup_index(conn: sqlite3.Connection, dedup_index: dict[str, Any], candidate_id: int) -> None:
+    """Incrementally add a newly staged candidate to an in-memory batch dedup_index."""
+    row = conn.execute(
+        "SELECT id, source_id, entity_type, external_id, dedup_key, payload_json, url "
+        "FROM discovery_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()
+    if row is None:
+        return
+    p = _safe_load_dict(row["payload_json"])
+    rec = {
+        "id": row["id"], "source_id": row["source_id"], "entity_type": row["entity_type"],
+        "external_id": row["external_id"], "payload_json": row["payload_json"],
+        "payload": p, "url": row["url"] or "",
+    }
+    s_i = row["source_id"] or ""
+    e_i = row["entity_type"] or ""
+    x_i = str(row["external_id"] or "")
+    entry = (s_i, e_i, x_i, rec)
+    if row["dedup_key"]:
+        dedup_index["cands_by_dedup"].setdefault(row["dedup_key"], []).append(entry)
+    orcid = N.normalize_orcid(p.get("orcid") or p.get("orcid_id") or p.get("ORCID"))
+    if not orcid and "orcid.org/" in (row["url"] or "").lower():
+        orcid = N.normalize_orcid(row["url"])
+    if orcid:
+        dedup_index["cands_by_orcid"].setdefault(orcid, []).append(entry)
+    oa_id = _norm_openalex_id(p.get("openalex_id"))
+    if oa_id:
+        dedup_index["cands_by_oa"].setdefault(oa_id, []).append(entry)
+    s2_id = _norm_s2_id(p.get("semantic_scholar_id"))
+    if s2_id:
+        dedup_index["cands_by_s2"].setdefault(s2_id, []).append(entry)
+    ror_id = _norm_ror_id(p.get("ror_id"))
+    if ror_id:
+        dedup_index["cands_by_ror"].setdefault(ror_id, []).append(entry)
+    doi = _normalize_doi(p.get("doi"))
+    if doi:
+        dedup_index["cands_by_doi"].setdefault(doi, []).append(entry)
+    un = _norm_url(row["url"])
+    if un:
+        dedup_index["cands_by_url"].setdefault((e_i, un), []).append(entry)
+
+
 def _find_cross_source_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: str,
                                  et: str, dedup_key: str, orcid: str,
                                  dedup_index: dict[str, Any] | None = None) -> Any | None:
@@ -916,7 +978,10 @@ def resolve_duplicate(conn: sqlite3.Connection, cand: dict[str, Any], source_id:
                     set_match("confident", "university", alias_hit, f"ROR alias matches existing university '{alias_hit}'")
                 else:
                     for k, display in names.items():
-                        if len(nn) >= 5 and (nn in k or k in nn):
+                        if len(nn) >= 4 and len(k) >= 4 and (
+                            re.search(rf"\b{re.escape(nn)}\b", k)
+                            or re.search(rf"\b{re.escape(k)}\b", nn)
+                        ):
                             set_match("possible", "university", display, f"name variant of existing university '{display}' — review before merge")
                             break
     elif et == "professor":
@@ -1186,15 +1251,30 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
     try:
         if existing:
             old_track = (existing["degree_track"] if "degree_track" in existing.keys() else "unknown") or "unknown"
-            reviewer_edited_track = conn.execute(
-                "SELECT 1 FROM discovery_review_history WHERE candidate_id=? AND action='edit' AND note LIKE '%degree_track%' LIMIT 1",
+            edited_fields: set[str] = set()
+            for hrow in conn.execute(
+                "SELECT note FROM discovery_review_history WHERE candidate_id=? AND action='edit'",
                 (existing["id"],),
-            ).fetchone() is not None
+            ):
+                note_txt = str(hrow["note"] or "")
+                if note_txt.startswith("Edited fields:"):
+                    for tok in note_txt.split(":", 1)[1].split(","):
+                        if tok.strip():
+                            edited_fields.add(tok.strip())
+            reviewer_edited_track = "degree_track" in edited_fields
             # Preserve reviewer-edited track on re-scans, or existing known track when re-scan comes back unknown.
             if reviewer_edited_track or (degree_track == "unknown" and old_track != "unknown"):
                 kept_track = old_track
             else:
                 kept_track = degree_track
+            kept_name = existing["name"] if "name" in edited_fields else (cand.get("name") or "")[:500]
+            kept_org = existing["organization"] if "organization" in edited_fields else (cand.get("organization") or "")[:300]
+            kept_uni = existing["university"] if "university" in edited_fields else (cand.get("university") or "")[:300]
+            kept_country = existing["country"] if "country" in edited_fields else country[:120]
+            kept_url = existing["url"] if "url" in edited_fields else cand_url
+            kept_summary = existing["summary"] if "summary" in edited_fields else (cand.get("summary") or "")[:4000]
+            old_dup = existing["duplicate_of"] if "duplicate_of" in existing.keys() else None
+            kept_dup = dup["duplicate_of"] if dup["duplicate_of"] is not None else old_dup
             old_first = (existing["first_seen_at"] if "first_seen_at" in existing.keys() else None) or existing["discovered_at"] or ts
             # Ignore observed_at timestamp drift inside provenance_sources when detecting unchanged content.
             def _strip_obs(p_json: str) -> str:
@@ -1205,8 +1285,8 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
                         for x in obj["provenance_sources"]
                     ]}
                 return _dumps(obj)
-            unchanged = (existing["name"] == cand.get("name") and existing["summary"] == (cand.get("summary") or "")[:4000]
-                         and existing["url"] == cand_url
+            unchanged = (existing["name"] == kept_name and existing["summary"] == kept_summary
+                         and existing["url"] == kept_url
                          and _strip_obs(existing["payload_json"]) == _strip_obs(payload_json)
                          and existing["claims_json"] == claims_json and existing["relevance_json"] == rel_json
                          and old_track == kept_track
@@ -1221,12 +1301,11 @@ def stage_candidate(conn: sqlite3.Connection, cand: dict[str, Any], source_id: s
                    degree_track=?, application_url=?, deadline_date=?, opportunity_status=?, first_seen_at=?, last_seen_at=?,
                    matched_entity_type=?, matched_entity_id=?, match_confidence=?, match_reason=?, duplicate_of=?,
                    review_status=?, updated_at=? WHERE id=?""",
-                (run_id, (cand.get("name") or "")[:500], (cand.get("organization") or "")[:300],
-                 (cand.get("university") or "")[:300], country[:120], cand_url,
-                 (cand.get("summary") or "")[:4000], payload_json, claims_json, evidence_json, confidence,
+                (run_id, kept_name, kept_org, kept_uni, kept_country, kept_url,
+                 kept_summary, payload_json, claims_json, evidence_json, confidence,
                  rel_json, dedup_key, kept_track, app_url, deadline_date, opp_status, old_first, ts,
                  dup["matched_entity_type"], dup["matched_entity_id"], dup["match_confidence"],
-                 dup["match_reason"], dup["duplicate_of"], new_status, ts, existing["id"]),
+                 dup["match_reason"], kept_dup, new_status, ts, existing["id"]),
             )
             # Keep normalized claim rows in sync with claims_json, preserving unchanged claim verification.
             conn.execute("DELETE FROM discovery_claims WHERE candidate_id=?", (existing["id"],))
@@ -1525,7 +1604,8 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         conflict = _conflicting_professor(conn, name, orcid)
         match = None if conflict is not None else _find_professor_match(conn, name, cand.get("university") or "", orcid, url)
         if match and match[0] == "confident":
-            return match[1], f"Linked to existing professor {match[1]} ({match[2]}); no existing fields overwritten."
+            extra = _fill_missing_orcid(conn, match[1], orcid, ts)
+            return match[1], f"Linked to existing professor {match[1]} ({match[2]}); no existing fields overwritten.{extra}"
         if conflict is None:
             uni_key = N.norm_name(cand.get("university") or "")
             for r in conn.execute("SELECT id, professor, university FROM professors"):
@@ -1633,10 +1713,12 @@ def _promote(conn: sqlite3.Connection, cand: dict[str, Any], merge_target: str |
         iid = _next_id(conn, "internships", "id", "DISC-INT")
         intern_meta = _payload(cand).get("internship_details") or {}
         paid_sig = (rel.get("funding_signals") or {}).get("paid_signal") or ""
-        paid = "paid" if paid_sig == "paid_or_funded" else "unpaid" if paid_sig == "unpaid" else ""
+        paid = "paid" if paid_sig == "paid_or_funded" else "unpaid" if paid_sig == "unpaid" else "unknown"
         mode = str(intern_meta.get("work_mode") or "").strip().lower()
-        if mode not in ("remote", "hybrid", "onsite"):
-            mode = "remote" if "remote" in summary.lower() else "hybrid" if "hybrid" in summary.lower() else ""
+        if mode == "onsite":
+            mode = "on-site"
+        if mode not in ("remote", "hybrid", "on-site"):
+            mode = "remote" if "remote" in summary.lower() else "hybrid" if "hybrid" in summary.lower() else "on-site"
         pay_text = str(intern_meta.get("compensation") or "").strip() or (
             ((rel.get("funding_signals") or {}).get("components") or [{}])[0].get("label", "")
             if rel.get("funding_signals", {}).get("components") else ""
@@ -1720,6 +1802,10 @@ def review_action(db_path: str | Path, candidate_id: int, action: str, *, note: 
         new_status = old_status; summary = ""
         try:
             if action == "approve":
+                if merge_target and not _merge_target_exists(conn, cand["entity_type"], merge_target.strip()):
+                    conn.rollback()
+                    return {"ok": False,
+                            "error": f"Merge target not found for {cand['entity_type']}: {merge_target.strip()}"}
                 # Re-resolve against live operational data at approval time (stale staging matches are not trusted).
                 dup = resolve_duplicate(conn, cand, cand["source_id"])
                 cand = {**cand, "matched_entity_type": dup["matched_entity_type"],
@@ -1791,6 +1877,13 @@ def review_action(db_path: str | Path, candidate_id: int, action: str, *, note: 
                 conn.execute("INSERT INTO discovery_review_history(candidate_id, action, old_status, new_status, note, reviewer, at) VALUES (?,?,?,?,?,?,?)",
                              (candidate_id, "defer", old_status, new_status, note[:1000], reviewer, ts))
             elif action == "mark_duplicate":
+                if duplicate_of is not None:
+                    if duplicate_of == candidate_id:
+                        conn.rollback()
+                        return {"ok": False, "error": "A candidate cannot be marked duplicate of itself."}
+                    if not conn.execute("SELECT 1 FROM discovery_candidates WHERE id=?", (duplicate_of,)).fetchone():
+                        conn.rollback()
+                        return {"ok": False, "error": f"Duplicate target candidate #{duplicate_of} not found."}
                 new_status = "duplicate"
                 cur = conn.execute("UPDATE discovery_candidates SET review_status=?, duplicate_of=COALESCE(?, duplicate_of), updated_at=? WHERE id=? AND review_status=?",
                                    (new_status, duplicate_of, ts, candidate_id, old_status))

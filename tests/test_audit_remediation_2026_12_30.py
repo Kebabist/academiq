@@ -568,3 +568,150 @@ class StageA4GmailCliAndWorkerReliabilityTests(_TempDbCase):
         with mock.patch.object(conn_oa, "_get", side_effect=RuntimeError("openalex 503")):
             with self.assertRaises(RuntimeError):
                 conn_oa.fetch(ctx)
+
+
+class StageA5ApiValidationAndDiscoveryStateTests(_TempDbCase):
+    def test_p1_06_allowed_hosts_cannot_be_cleared_or_widened_by_query(self) -> None:
+        from academiq.discovery import store as dstore
+        from academiq.discovery.connectors.base import ConnectorContext
+        from academiq.discovery.connectors.official_pages import OfficialPageConnector
+        from academiq.discovery.connectors.rss_feed import RssFeedConnector
+
+        conn = dstore.connect(self.db_path)
+        try:
+            dstore.seed_sources(conn)
+            before = dstore.get_source(conn, "radboud_rsp")["allowed_hosts"]
+        finally:
+            conn.close()
+        self.assertTrue(before)
+
+        c = TestClient(appmod.app, client=("127.0.0.1", 50040), base_url="http://127.0.0.1:8000",
+                       headers={"Origin": "http://127.0.0.1:8000"}, follow_redirects=False)
+        r = c.post("/discovery/sources/radboud_rsp/update", data={"enabled": "0", "allowed_hosts": ""})
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("error=", r.headers["location"])
+        conn = dstore.connect(self.db_path)
+        try:
+            self.assertEqual(dstore.get_source(conn, "radboud_rsp")["allowed_hosts"], before)
+        finally:
+            conn.close()
+
+        from academiq.discovery.connectors.base import ConnectorError
+        for cls in (OfficialPageConnector, RssFeedConnector):
+            connector = cls("test-src", {"urls": ["https://allowed.example/feed"]})
+            ctx = ConnectorContext(query="https://evil.example/steal", http_get=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not fetch")))
+            with self.assertRaises(ConnectorError) as cm:
+                connector.fetch(ctx)
+            self.assertIn("outside allowed_hosts", str(cm.exception))
+
+    def test_p2_01_and_p3_11_api_validation_and_health_503(self) -> None:
+        from unittest import mock
+        c = TestClient(appmod.app, client=("127.0.0.1", 50041), base_url="http://127.0.0.1:8000",
+                       headers={"Origin": "http://127.0.0.1:8000"})
+        # Bad JSON / wrong types -> 400
+        self.assertEqual(c.post("/bulk-status", content="{bad", headers={"Content-Type": "application/json"}).status_code, 400)
+        self.assertEqual(c.post("/bulk-status", json={"ids": "not-a-list", "status": "contacted"}).status_code, 400)
+        self.assertEqual(c.post("/bulk-status", json={"ids": ["x"], "status": "invalid_st"}).status_code, 400)
+        self.assertEqual(c.post("/settings/hidden-countries", content="[]", headers={"Content-Type": "application/json"}).status_code, 400)
+        self.assertEqual(c.post("/settings/hidden-countries", json={"show_hidden": "yes"}).status_code, 400)
+        self.assertEqual(c.post("/professor/no-such-prof/status", data={"status": "contacted"}).status_code, 404)
+        self.assertEqual(c.post("/professor/no-such-prof/status", data={"status": "bad_status"}).status_code, 400)
+        self.assertEqual(c.post("/professor/no-such-prof/notes", data={"notes": "hi"}).status_code, 404)
+        self.assertEqual(c.post("/professor/no-such-prof/status-detail", data={"status": "contacted"}).status_code, 404)
+        self.assertEqual(c.post("/university/mit/tier", data={"tier": "ZZZ"}).status_code, 400)
+
+        # Ensure no orphan status_history inserted for missing professor
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM status_history WHERE professor_id='no-such-prof'").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+        # /health returns 503 with generic detail
+        with mock.patch("academiq.dashboard.db.count_professors", side_effect=RuntimeError("secret path C:/leak")):
+            h = c.get("/health")
+        self.assertEqual(h.status_code, 503)
+        self.assertNotIn("secret", h.text)
+
+    def test_p2_16_p2_20_discovery_state_and_candidate_clear(self) -> None:
+        from unittest import mock
+        from academiq.discovery import store as dstore
+        conn = dstore.connect(self.db_path)
+        try:
+            dstore.seed_sources(conn)
+            with mock.patch("academiq.discovery.http.validate_fetch_url", return_value=None):
+                ok, _ = dstore.add_custom_source(
+                    conn, source_id="tmp-src", organization="Tmp Org",
+                    urls="https://tmp.example/list", connector="official_page",
+                    entity_types=["internship"], allowed_hosts="tmp.example",
+                )
+            self.assertTrue(ok)
+            rid = dstore.start_run(conn, "tmp-src", "official_page", "", "manual")
+            cid, _ = dstore.stage_candidate(conn, {
+                "entity_type": "internship", "external_id": "i-1", "name": "Original Intern",
+                "organization": "Tmp Org", "country": "Germany", "url": "https://tmp.example/i1",
+                "summary": "Initial summary", "notes": "keep?", "confidence": 0.7,
+            }, "tmp-src", rid, "2026-12-30", {}, {"match_confidence": "new", "matched_entity_type": None, "matched_entity_id": None, "match_reason": "new", "duplicate_of": None})
+            # Check MIT does not substring-match Smith College
+            conn.execute("INSERT INTO university_programs(id, university, track, program_name) VALUES ('smith', 'Smith College', 'phd', 'CS')")
+            conn.commit()
+            dup_mit = dstore.resolve_duplicate(conn, {"entity_type": "university", "name": "MIT", "external_id": "mit1"}, "ror")
+            self.assertEqual(dup_mit["match_confidence"], "new")
+        finally:
+            conn.close()
+
+        # Reviewer edits name & summary; rescan must preserve them
+        self.assertTrue(dstore.review_action(self.db_path, cid, "edit", edits={"name": "Edited Intern", "summary": "Edited summary"})["ok"])
+        conn = dstore.connect(self.db_path)
+        try:
+            dstore.stage_candidate(conn, {
+                "entity_type": "internship", "external_id": "i-1", "name": "Rescanned Name",
+                "organization": "Tmp Org", "country": "Germany", "url": "https://tmp.example/i1",
+                "summary": "Rescanned summary", "confidence": 0.7,
+            }, "tmp-src", rid, "2026-12-30", {}, {"match_confidence": "new", "matched_entity_type": None, "matched_entity_id": None, "match_reason": "new", "duplicate_of": None})
+            got = dstore.get_candidate(conn, cid)
+            self.assertEqual((got["name"], got["summary"]), ("Edited Intern", "Edited summary"))
+        finally:
+            conn.close()
+
+        # Self-ref / missing mark_duplicate and missing approve merge_target rejected
+        self.assertFalse(dstore.review_action(self.db_path, cid, "mark_duplicate", duplicate_of=cid)["ok"])
+        self.assertFalse(dstore.review_action(self.db_path, cid, "mark_duplicate", duplicate_of=999999)["ok"])
+        self.assertFalse(dstore.review_action(self.db_path, cid, "approve", merge_target="nonexistent-id")["ok"])
+
+        # Candidate edit POST clears optional summary field
+        c = TestClient(appmod.app, client=("127.0.0.1", 50042), base_url="http://127.0.0.1:8000",
+                       headers={"Origin": "http://127.0.0.1:8000"}, follow_redirects=False)
+        rc = c.post(f"/discovery/candidate/{cid}/action", data={"action": "edit", "name": "Edited Intern", "summary": ""})
+        self.assertEqual(rc.status_code, 303)
+        conn = dstore.connect(self.db_path)
+        try:
+            self.assertEqual(dstore.get_candidate(conn, cid)["summary"], "")
+        finally:
+            conn.close()
+
+        # Approve internship uses valid enum values ('on-site', 'unknown')
+        res = dstore.review_action(self.db_path, cid, "approve")
+        self.assertTrue(res["ok"])
+        iid = res["candidate"]["promoted_entity_id"]
+        conn = dstore.connect(self.db_path)
+        try:
+            mode, paid = conn.execute("SELECT mode, paid FROM internships WHERE id=?", (iid,)).fetchone()
+            self.assertEqual((mode, paid), ("on-site", "unknown"))
+            # Deleting custom source cleans child rows
+            ok_del, _ = dstore.delete_custom_source(conn, "tmp-src")
+            self.assertTrue(ok_del)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_candidates WHERE source_id='tmp-src'").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM discovery_runs WHERE source_id='tmp-src'").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_p2_24_branded_html_404_and_json_404(self) -> None:
+        c = TestClient(appmod.app, client=("127.0.0.1", 50043), base_url="http://127.0.0.1:8000")
+        html_r = c.get("/does-not-exist-404", headers={"Accept": "text/html"})
+        self.assertEqual(html_r.status_code, 404)
+        self.assertIn("Page not found", html_r.text)
+        self.assertIn("Academiq", html_r.text)
+        json_r = c.get("/does-not-exist-404", headers={"Accept": "application/json"})
+        self.assertEqual(json_r.status_code, 404)
+        self.assertEqual(json_r.json()["detail"], "Not Found")

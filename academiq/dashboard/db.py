@@ -493,13 +493,13 @@ def update_professor_status(professor_id: str, status: str, notes: str = "") -> 
 
 
 def update_professor_notes(professor_id: str, notes: str) -> bool:
-    """Update professor notes field."""
+    """Update professor notes field. Returns True if the professor row existed."""
     with connect() as conn:
-        conn.execute(
+        cur = conn.execute(
             "UPDATE professors SET notes = ? WHERE id = ?",
             (notes, professor_id),
         )
-    return True
+        return cur.rowcount > 0
 
 
 def change_professor_status(professor_id: str, status: str) -> bool:
@@ -516,6 +516,8 @@ def change_professor_status(professor_id: str, status: str) -> bool:
                 "UPDATE professors SET status = ?, updated_at = datetime('now') WHERE id = ?",
                 (status, professor_id),
             )
+            if cur.rowcount != 1:
+                return False
             if status == "contacted":
                 conn.execute(
                     "UPDATE professors SET last_contacted_at = datetime('now') WHERE id = ?",
@@ -525,7 +527,7 @@ def change_professor_status(professor_id: str, status: str) -> bool:
                 "INSERT INTO status_history (professor_id, at, status, confirmed) VALUES (?, datetime('now'), ?, 1)",
                 (professor_id, status),
             )
-            return cur.rowcount > 0
+            return True
 
 
 def bulk_change_status(professor_ids: list[str], status: str) -> int:
@@ -541,6 +543,8 @@ def bulk_change_status(professor_ids: list[str], status: str) -> int:
                     "UPDATE professors SET status = ?, updated_at = datetime('now') WHERE id = ?",
                     (status, pid),
                 )
+                if cur.rowcount != 1:
+                    continue
                 if stamp:
                     conn.execute(
                         "UPDATE professors SET last_contacted_at = datetime('now') WHERE id = ?",
@@ -550,7 +554,7 @@ def bulk_change_status(professor_ids: list[str], status: str) -> int:
                     "INSERT INTO status_history (professor_id, at, status, confirmed) VALUES (?, datetime('now'), ?, 1)",
                     (pid, status),
                 )
-                updated += cur.rowcount
+                updated += 1
     return updated
 
 

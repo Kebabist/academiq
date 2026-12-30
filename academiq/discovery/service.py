@@ -226,7 +226,8 @@ def run_source(
                     if not raw.get("degree_track") or raw.get("degree_track") == "unknown":
                         raw["degree_track"] = (rel.get("degree_track") or "unknown") if track_bearing else "unknown"
                     dup = store.resolve_duplicate(conn, raw, source_id, dedup_index=dedup_index)
-                    _, state = store.stage_candidate(conn, raw, source_id, run_id, ctx.access_date, rel, dup)
+                    staged_cid, state = store.stage_candidate(conn, raw, source_id, run_id, ctx.access_date, rel, dup)
+                    store.update_dedup_index(conn, dedup_index, staged_cid)
                     stats["inserted" if state == "inserted" else "updated" if state == "updated" else "unchanged"] += 1
                     if dup.get("match_confidence") in ("confident", "possible"):
                         stats["flagged"] += 1

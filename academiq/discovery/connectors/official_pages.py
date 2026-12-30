@@ -161,7 +161,8 @@ class OfficialPageConnector(BaseConnector):
     source_label = "Official website (configured URLs)"
 
     def fetch(self, ctx: ConnectorContext) -> list[dict]:
-        urls = list(self.config.get("urls") or [])
+        configured_urls = list(self.config.get("urls") or [])
+        urls = list(configured_urls)
         if ctx.query and ctx.query.startswith(("http://", "https://")):
             urls = [ctx.query]
         if not urls:
@@ -171,7 +172,11 @@ class OfficialPageConnector(BaseConnector):
         if raw_allow:
             allowed_hosts = normalize_host_allowlist(raw_allow)
         else:
-            allowed_hosts = normalize_host_allowlist([urlparse(u).hostname for u in urls if urlparse(u).hostname])
+            allowed_hosts = normalize_host_allowlist(
+                [urlparse(u).hostname for u in configured_urls if urlparse(u).hostname]
+            )
+            if not allowed_hosts:
+                raise ConnectorError("official_page source requires configured allowed_hosts or urls")
         respect_robots = bool(self.config.get("respect_robots", True))
         raw_kw = self.config.get("keywords") or []
         keywords = [str(k).strip() for k in (raw_kw if isinstance(raw_kw, list) else str(raw_kw).split(",")) if str(k).strip()]
@@ -227,7 +232,12 @@ class OfficialPageConnector(BaseConnector):
                 "content_type": hdrs.get("content-type", "text/html"), "excerpt": text[:4000],
             })
             parser = _PageParser(url)
-            parser.feed(text)
+            try:
+                parser.feed(text)
+                parser.close()
+            except Exception as exc:
+                errors.append(f"{url}: HTML parse error: {exc}")
+                continue
             host = urlparse(url).netloc
             extract_mode = str(self.config.get("extract_mode") or "links").strip().lower()
             apply_links = [

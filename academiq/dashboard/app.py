@@ -20,7 +20,9 @@ from urllib.parse import quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -473,16 +475,42 @@ def _include_hidden(request: Request) -> bool:
     return request.query_params.get("show_hidden") == "1"
 
 
+@app.exception_handler(StarletteHTTPException)
+async def _academiq_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    accept = (request.headers.get("accept") or "").lower()
+    is_htmx = bool(request.headers.get("hx-request"))
+    if (
+        exc.status_code == 404
+        and not is_htmx
+        and request.method == "GET"
+        and "text/html" in accept
+    ):
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": 404, "detail": exc.detail or "Page not found"},
+            status_code=404,
+        )
+    return await http_exception_handler(request, exc)
+
+
 @app.post("/settings/hidden-countries")
 async def set_hidden_countries(request: Request):
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="JSON body must be an object")
     if "countries" in payload:
         countries = payload["countries"]
         if not isinstance(countries, list):
             raise HTTPException(status_code=400, detail="countries must be a list")
         db.set_hidden_countries([str(c) for c in countries])
     if "show_hidden" in payload:
-        db.set_show_hidden(bool(payload["show_hidden"]))
+        if not isinstance(payload["show_hidden"], bool):
+            raise HTTPException(status_code=400, detail="show_hidden must be a boolean")
+        db.set_show_hidden(payload["show_hidden"])
     return {"ok": True, "hidden": db.get_hidden_countries(),
             "show_hidden": db.get_show_hidden()}
 
@@ -492,8 +520,8 @@ def health():
     try:
         n = db.retry_once_on_lock(db.count_professors)
         return {"status": "ok", "professors": n}
-    except Exception as e:
-        return {"status": "error", "detail": str(e)}
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Database unavailable"}, status_code=503)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -610,17 +638,35 @@ def table_rows(request: Request):
 
 @app.post("/professor/{professor_id}/status")
 def professor_status(professor_id: str, request: Request, status: str = Form(...)):
-    db.change_professor_status(professor_id, status)
+    try:
+        updated = db.change_professor_status(professor_id, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="Professor not found")
     row = db.get_professor_by_id(professor_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     return templates.TemplateResponse(request, "_row.html", {"r": row})
 
 
 @app.post("/bulk-status")
 async def bulk_status(request: Request):
-    payload = await request.json()
-    ids = [str(i) for i in payload.get("ids", [])]
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="JSON body must be an object")
+    raw_ids = payload.get("ids")
     status = payload.get("status")
-    updated = db.bulk_change_status(ids, status)
+    if not isinstance(raw_ids, list) or not isinstance(status, str):
+        raise HTTPException(status_code=400, detail="Expected 'ids' list and 'status' string")
+    ids = [str(i) for i in raw_ids]
+    try:
+        updated = db.bulk_change_status(ids, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"updated": updated}
 
 
@@ -658,15 +704,25 @@ def professor_detail(request: Request, professor_id: str):
 
 @app.post("/professor/{professor_id}/notes")
 def save_notes(request: Request, professor_id: str, notes: str = Form("")):
-    db.update_professor_notes(professor_id, notes.strip())
+    if not db.update_professor_notes(professor_id, notes.strip()):
+        raise HTTPException(status_code=404, detail="Professor not found")
     p = db.get_professor_by_id(professor_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     return templates.TemplateResponse(request, "_notes_card.html", {"p": p})
 
 
 @app.post("/professor/{professor_id}/status-detail")
 def status_detail(request: Request, professor_id: str, status: str = Form(...)):
-    db.change_professor_status(professor_id, status)
+    try:
+        updated = db.change_professor_status(professor_id, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="Professor not found")
     p = db.get_professor_by_id(professor_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     history = db.get_status_history(professor_id)
     return templates.TemplateResponse(request, "_status_card.html",
                                       {"p": p, "history": history})
@@ -783,7 +839,10 @@ def university_detail(request: Request, slug: str):
 @app.post("/university/{slug}/tier")
 def university_set_tier(slug: str, tier: str = Form("")):
     """Assign/clear tier. Empty value clears. Redirect back to the uni page."""
-    db.retry_once_on_lock(db.set_university_tier, slug, tier or None)
+    try:
+        db.retry_once_on_lock(db.set_university_tier, slug, tier or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return RedirectResponse(f"/university/{quote(slug)}", status_code=303)
 
 
@@ -1700,21 +1759,21 @@ def discovery_candidate_page(request: Request, candidate_id: int):
 
 
 @app.post("/discovery/candidate/{candidate_id}/action")
-def discovery_candidate_action(request: Request, candidate_id: int,
-                               action: str = Form(...), note: str = Form(""),
-                               merge_target: str = Form(""), duplicate_of: str = Form(""),
-                               name: str = Form(""), summary: str = Form(""),
-                               organization: str = Form(""), university: str = Form(""),
-                               country: str = Form(""), url: str = Form(""),
-                               notes: str = Form(""), degree_track: str = Form("")):
+async def discovery_candidate_action(request: Request, candidate_id: int):
     _local_only(request)
+    form = await request.form()
+    action = str(form.get("action") or "")
+    note = str(form.get("note") or "")
+    merge_target = str(form.get("merge_target") or "")
+    duplicate_of = str(form.get("duplicate_of") or "")
     if action == "recheck":
         res = dservice.recheck_candidate(db.db_path(), candidate_id)
         res = res.get("action") or res
     elif action == "edit":
-        edits = {k: v for k, v in {"name": name, "summary": summary, "organization": organization,
-                                    "university": university, "country": country, "url": url,
-                                    "notes": notes, "degree_track": degree_track}.items() if v != ""}
+        editable = ("name", "summary", "organization", "university", "country", "url", "notes", "degree_track")
+        edits = {k: str(form[k]) for k in editable if k in form}
+        if "name" in edits and not edits["name"].strip():
+            return _error_redirect(f"/discovery/candidate/{candidate_id}", "Name cannot be empty.")
         res = dstore.review_action(db.db_path(), candidate_id, "edit", edits=edits)
     else:
         dup = int(duplicate_of) if duplicate_of.strip().isdigit() else None
@@ -1786,24 +1845,29 @@ async def discovery_source_add(request: Request):
     _local_only(request)
     form = await request.form()
     entity_types = [str(v).strip() for v in form.getlist("entity_types") if str(v).strip()]
-    conn = _discovery_conn()
-    try:
-        ok, msg = dstore.add_custom_source(
-            conn,
-            source_id=str(form.get("source_id") or ""),
-            organization=str(form.get("organization") or ""),
-            urls=str(form.get("urls") or ""),
-            connector=str(form.get("connector") or "official_page").strip(),
-            entity_types=entity_types,
-            allowed_hosts=str(form.get("allowed_hosts") or ""),
-            schedule_days=str(form.get("schedule_days") or "7"),
-            country_hint=str(form.get("country_hint") or ""),
-            keywords=str(form.get("keywords") or ""),
-            official=1 if str(form.get("official") or "0").strip() == "1" else 0,
-            enabled=1 if str(form.get("enabled") or "0").strip() == "1" else 0,
-        )
-    finally:
-        conn.close()
+    import anyio
+
+    def _add_sync():
+        conn = _discovery_conn()
+        try:
+            return dstore.add_custom_source(
+                conn,
+                source_id=str(form.get("source_id") or ""),
+                organization=str(form.get("organization") or ""),
+                urls=str(form.get("urls") or ""),
+                connector=str(form.get("connector") or "official_page").strip(),
+                entity_types=entity_types,
+                allowed_hosts=str(form.get("allowed_hosts") or ""),
+                schedule_days=str(form.get("schedule_days") or "7"),
+                country_hint=str(form.get("country_hint") or ""),
+                keywords=str(form.get("keywords") or ""),
+                official=1 if str(form.get("official") or "0").strip() == "1" else 0,
+                enabled=1 if str(form.get("enabled") or "0").strip() == "1" else 0,
+            )
+        finally:
+            conn.close()
+
+    ok, msg = await anyio.to_thread.run_sync(_add_sync)
     if not ok:
         return _error_redirect("/discovery/sources", msg)
     return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
@@ -1837,25 +1901,31 @@ async def discovery_source_update(request: Request, source_id: str):
         days = float(schedule_days) if schedule_days.strip() else None
     except ValueError:
         return _error_redirect("/discovery/sources", "Schedule days must be a number.")
-    conn = _discovery_conn()
+    import anyio
+
+    def _update_sync():
+        conn = _discovery_conn()
+        try:
+            return dstore.update_source(
+                conn,
+                source_id,
+                enabled=enabled.strip() == "1",
+                schedule_days=days,
+                default_query=default_query,
+                allowed_hosts=allowed_hosts,
+                urls=urls,
+                keywords=keywords,
+                country_hint=country_hint,
+            )
+        finally:
+            conn.close()
+
     try:
-        ok = dstore.update_source(
-            conn,
-            source_id,
-            enabled=enabled.strip() == "1",
-            schedule_days=days,
-            default_query=default_query,
-            allowed_hosts=allowed_hosts,
-            urls=urls,
-            keywords=keywords,
-            country_hint=country_hint,
-        )
+        ok = await anyio.to_thread.run_sync(_update_sync)
     except ValueError as exc:
         return _error_redirect("/discovery/sources", f"Invalid source settings: {exc}")
     except dstore.dhttp.HttpError as exc:
         return _error_redirect("/discovery/sources", f"Invalid source URL or allowed_hosts: {exc.body}")
-    finally:
-        conn.close()
     if not ok:
         raise HTTPException(status_code=404, detail="Source not found")
     return RedirectResponse("/discovery/sources?ran=saved", status_code=303)
