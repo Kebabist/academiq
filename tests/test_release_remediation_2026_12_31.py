@@ -380,5 +380,277 @@ class CustomSourceDeletionTests(_TempDbCase):
             conn.close()
 
 
+class ServerErrorNegotiationTests(_TempDbCase):
+    def test_500_negotiation_get_post_head_htmx_json_and_hx_false(self) -> None:
+        from starlette.routing import Route
+
+        def boom(request):
+            raise RuntimeError("NEVER_LEAK_TOKEN_XYZ")
+
+        route = Route("/__rel_boom__", boom, methods=["GET", "POST", "HEAD"])
+        appmod.app.router.routes.append(route)
+        try:
+            c = TestClient(appmod.app, raise_server_exceptions=False)
+            for method in ("GET", "POST"):
+                r = c.request(method, "/__rel_boom__", headers={"Accept": "text/html", "Origin": "http://testserver"})
+                self.assertEqual(r.status_code, 500, method)
+                self.assertIn("text/html", r.headers.get("content-type", ""))
+                self.assertNotIn("NEVER_LEAK_TOKEN_XYZ", r.text)
+                self.assertEqual(r.headers.get("x-frame-options"), "DENY")
+                self.assertEqual(r.headers.get("x-content-type-options"), "nosniff")
+
+            # HX-Request: false must NOT be treated as HTMX
+            r_hx_false = c.get("/__rel_boom__", headers={"Accept": "text/html", "HX-Request": "false"})
+            self.assertEqual(r_hx_false.status_code, 500)
+            self.assertIn("text/html", r_hx_false.headers.get("content-type", ""))
+
+            # HX-Request: true returns JSON 500 with security headers
+            r_hx_true = c.get("/__rel_boom__", headers={"Accept": "text/html", "HX-Request": "true"})
+            self.assertEqual(r_hx_true.status_code, 500)
+            self.assertEqual(r_hx_true.json(), {"detail": "Internal Server Error"})
+            self.assertEqual(r_hx_true.headers.get("x-frame-options"), "DENY")
+
+            # HEAD with text/html returns empty 500 HTML response with headers
+            r_head = c.head("/__rel_boom__", headers={"Accept": "text/html"})
+            self.assertEqual(r_head.status_code, 500)
+            self.assertIn("text/html", r_head.headers.get("content-type", ""))
+            self.assertEqual(r_head.content, b"")
+            self.assertEqual(r_head.headers.get("x-content-type-options"), "nosniff")
+
+            # JSON request returns JSON 500
+            r_json = c.get("/__rel_boom__", headers={"Accept": "application/json"})
+            self.assertEqual(r_json.status_code, 500)
+            self.assertEqual(r_json.json(), {"detail": "Internal Server Error"})
+
+            # Fallback HTML still emits headers when TemplateResponse fails on POST
+            with mock.patch.object(appmod.templates, "TemplateResponse", side_effect=RuntimeError("TPL_DOWN")):
+                r_fb = c.post("/__rel_boom__", headers={"Accept": "text/html", "Origin": "http://testserver"})
+            self.assertEqual(r_fb.status_code, 500)
+            self.assertIn("text/html", r_fb.headers.get("content-type", ""))
+            self.assertNotIn("TPL_DOWN", r_fb.text)
+            self.assertEqual(r_fb.headers.get("x-frame-options"), "DENY")
+        finally:
+            appmod.app.router.routes.remove(route)
+
+
+class GmailClientHardeningTests(_TempDbCase):
+    def _fake_google_modules(self, *, creds_obj=None, flow_creds=None):
+        import types
+
+        fake_google = types.ModuleType("google")
+        fake_oauth2 = types.ModuleType("google.oauth2")
+        fake_creds_mod = types.ModuleType("google.oauth2.credentials")
+        fake_creds_mod.Credentials = lambda **kw: creds_obj if creds_obj is not None else types.SimpleNamespace(
+            valid=True, refresh_token=None, token="tok", expiry=None, **kw
+        )
+        fake_auth = types.ModuleType("google.auth")
+        fake_transport = types.ModuleType("google.auth.transport")
+        fake_req = types.ModuleType("google.auth.transport.requests")
+        fake_req.Request = object
+        fake_api = types.ModuleType("googleapiclient")
+        fake_disc = types.ModuleType("googleapiclient.discovery")
+        fake_disc.build = lambda *a, **kw: {"ok": True, "creds": kw.get("credentials")}
+        fake_oauthlib = types.ModuleType("google_auth_oauthlib")
+        fake_flow_mod = types.ModuleType("google_auth_oauthlib.flow")
+
+        class _FakeFlow:
+            @classmethod
+            def from_client_secrets_file(cls, path, scopes):
+                return cls()
+
+            def run_local_server(self, port=0):
+                return flow_creds
+
+        fake_flow_mod.InstalledAppFlow = _FakeFlow
+        return {
+            "google": fake_google,
+            "google.oauth2": fake_oauth2,
+            "google.oauth2.credentials": fake_creds_mod,
+            "google.auth": fake_auth,
+            "google.auth.transport": fake_transport,
+            "google.auth.transport.requests": fake_req,
+            "googleapiclient": fake_api,
+            "googleapiclient.discovery": fake_disc,
+            "google_auth_oauthlib": fake_oauthlib,
+            "google_auth_oauthlib.flow": fake_flow_mod,
+        }
+
+    def test_validate_scopes_fails_closed_on_missing_or_broadened(self) -> None:
+        from academiq.gmail import client as gclient
+
+        self.assertEqual(gclient._validate_scopes(gclient.SCOPES), list(gclient.SCOPES))
+        self.assertEqual(gclient._validate_scopes([gclient.SCOPES[0]]), [gclient.SCOPES[0]])
+        for bad in (
+            None,
+            [],
+            "https://www.googleapis.com/auth/gmail.readonly",
+            [""],
+            ["https://www.googleapis.com/auth/gmail.modify"],
+            list(gclient.SCOPES) + ["https://mail.google.com/"],
+        ):
+            with self.assertRaises(gclient.GmailUnavailable, msg=repr(bad)):
+                gclient._validate_scopes(bad)
+
+    def test_get_service_refresh_save_oserror_does_not_leak_or_corrupt(self) -> None:
+        import sys
+        import types
+        from academiq.gmail import client as gclient
+
+        tp = self.dir / "google_token.json"
+        original = json.dumps({
+            "token": "old",
+            "refresh_token": "ref",
+            "token_uri": "https://oauth2.example/token",
+            "client_id": "cid",
+            "client_secret": "csec",
+            "scopes": [gclient.SCOPES[0]],
+        })
+        tp.write_text(original, encoding="utf-8")
+
+        class _RefreshCreds:
+            valid = False
+            refresh_token = "ref"
+            token = "new-tok"
+            expiry = None
+
+            def refresh(self, _req):
+                self.token = "refreshed-tok"
+
+        mods = self._fake_google_modules(creds_obj=_RefreshCreds())
+        with mock.patch.dict(sys.modules, mods):
+            with mock.patch.object(gclient, "save_token", side_effect=OSError("Read-only filesystem /secret/path")):
+                with self.assertRaises(gclient.GmailUnavailable) as ctx:
+                    gclient.get_service(tp)
+        self.assertNotIn("/secret/path", str(ctx.exception))
+        self.assertIn("permissions", str(ctx.exception).lower())
+        self.assertEqual(tp.read_text(encoding="utf-8"), original)
+
+        # run_oauth_flow with creds.scopes is None fails closed without writing token
+        tp2 = self.dir / "oauth_token.json"
+        bad_creds = types.SimpleNamespace(
+            token="t", refresh_token="r", token_uri="u", client_id="i", client_secret="s", scopes=None
+        )
+        with mock.patch.dict(sys.modules, self._fake_google_modules(flow_creds=bad_creds)):
+            with self.assertRaises(gclient.GmailUnavailable):
+                gclient.run_oauth_flow(self.dir / "client_secret.json", tp2)
+        self.assertFalse(tp2.exists())
+
+
+class CsRankingsStreamingTests(_TempDbCase):
+    def _mock_client(self, responder):
+        import contextlib
+
+        class _FakeClient:
+            @contextlib.contextmanager
+            def stream(self, method, url):
+                yield responder(url)
+
+            def close(self):
+                pass
+
+        return _FakeClient()
+
+    def test_refresh_cache_uses_trust_env_false_and_streams_valid_csv(self) -> None:
+        from academiq.ingest import csrankings as csr
+
+        cache = self.dir / "csr"
+        seen_kwargs = {}
+
+        class _StubResp:
+            headers = {"content-length": str(len(b"institution,region,countryabbrv\nMIT,northamerica,us\n"))}
+
+            def raise_for_status(self):
+                pass
+
+            def iter_bytes(self):
+                yield b"institution,region,countryabbrv\n"
+                yield b"MIT,northamerica,us\n"
+
+        import contextlib
+
+        class _CaptureClient:
+            def __init__(self, **kw):
+                seen_kwargs.update(kw)
+
+            @contextlib.contextmanager
+            def stream(self, method, url):
+                yield _StubResp()
+
+            def close(self):
+                pass
+
+        with mock.patch.object(csr, "NEEDED_FILES", ["institutions.csv"]):
+            with mock.patch.object(csr.httpx, "Client", _CaptureClient):
+                csr.refresh_cache(cache, force=True, log=lambda *_: None)
+        self.assertIs(seen_kwargs.get("trust_env"), False)
+        self.assertTrue((cache / "institutions.csv").is_file())
+        self.assertEqual([p.name for p in cache.iterdir()], ["institutions.csv"])
+
+    def test_refresh_cache_rejects_oversized_truncated_invalid_and_error_without_replacing(self) -> None:
+        from academiq.ingest import csrankings as csr
+
+        cache = self.dir / "csr_err"
+        cache.mkdir()
+        dst = cache / "institutions.csv"
+        dst.write_text("institution,region,countryabbrv\nGoodUni,europe,de\n", encoding="utf-8")
+
+        class _Resp:
+            def __init__(self, chunks, headers=None, raise_mid=False):
+                self._chunks = chunks
+                self.headers = headers or {}
+                self._raise_mid = raise_mid
+
+            def raise_for_status(self):
+                pass
+
+            def iter_bytes(self):
+                for ch in self._chunks:
+                    yield ch
+                if self._raise_mid:
+                    raise RuntimeError("stream reset")
+
+        with mock.patch.object(csr, "NEEDED_FILES", ["institutions.csv"]):
+            # Oversized body
+            with mock.patch.object(csr, "_MAX_CSV_BYTES", 20):
+                with self.assertRaises(ValueError):
+                    csr.refresh_cache(cache, client=self._mock_client(lambda _: _Resp([b"x" * 25])), force=True, log=lambda *_: None)
+            # Truncated body
+            with self.assertRaises(ValueError):
+                csr.refresh_cache(
+                    cache,
+                    client=self._mock_client(lambda _: _Resp([b"institution,region,countryabbrv\n"], headers={"content-length": "999"})),
+                    force=True,
+                    log=lambda *_: None,
+                )
+            # Invalid CSV header
+            with self.assertRaises(ValueError):
+                csr.refresh_cache(
+                    cache,
+                    client=self._mock_client(lambda _: _Resp([b"<html>not a csv</html>"])),
+                    force=True,
+                    log=lambda *_: None,
+                )
+            # Streaming exception
+            with self.assertRaises(RuntimeError):
+                csr.refresh_cache(
+                    cache,
+                    client=self._mock_client(lambda _: _Resp([b"institution,region,countryabbrv\n"], raise_mid=True)),
+                    force=True,
+                    log=lambda *_: None,
+                )
+            # Replacement failure cleans temp file
+            with mock.patch.object(Path, "replace", side_effect=OSError("replace denied")):
+                with self.assertRaises(OSError):
+                    csr.refresh_cache(
+                        cache,
+                        client=self._mock_client(lambda _: _Resp([b"institution,region,countryabbrv\nNew,eu,de\n"])),
+                        force=True,
+                        log=lambda *_: None,
+                    )
+
+        self.assertIn("GoodUni", dst.read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in cache.iterdir()], ["institutions.csv"])
+
+
 if __name__ == "__main__":
     unittest.main()

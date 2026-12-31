@@ -130,10 +130,11 @@
 
 <script>
 (function () {
- var mobileQuery = window.matchMedia("(max-width: 767px)");
+ var desktopQuery = window.matchMedia("(min-width: 768px)");
  var lastMobile = null;
+ function isMobile() { return !desktopQuery.matches; }
  function updateSelectionUI() {
-  var mobile = mobileQuery.matches;
+  var mobile = isMobile();
   var activeInputs = Array.from(
    document.querySelectorAll((mobile ? ".view-mobile" : ".view-desktop") + " input[name='candidate_ids']:not(:disabled)")
   );
@@ -155,7 +156,7 @@
  }
  window._updateSelectedCount = updateSelectionUI;
  function syncCandidateInputs() {
-  var mobile = mobileQuery.matches;
+  var mobile = isMobile();
   var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
   var mobileInputs = document.querySelectorAll(".view-mobile input[name='candidate_ids']");
   var desktopByValue = new Map();
@@ -181,12 +182,13 @@
   if (e.target && e.target.name === "candidate_ids") updateSelectionUI();
  });
  syncCandidateInputs();
- if (typeof mobileQuery.addEventListener === "function") {
-  mobileQuery.addEventListener("change", syncCandidateInputs);
- } else if (typeof mobileQuery.addListener === "function") {
-  mobileQuery.addListener(syncCandidateInputs);
+ if (typeof desktopQuery.addEventListener === "function") {
+  desktopQuery.addEventListener("change", syncCandidateInputs);
+ } else if (typeof desktopQuery.addListener === "function") {
+  desktopQuery.addListener(syncCandidateInputs);
  }
  window.addEventListener("resize", syncCandidateInputs);
+ window.addEventListener("pageshow", syncCandidateInputs);
 })();
 </script>
 

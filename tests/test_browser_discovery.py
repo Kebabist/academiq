@@ -571,6 +571,59 @@ class DiscoveryBrowserTests(unittest.TestCase):
             if cid != first_val:
                 self.assertEqual(st, "deferred")
 
+    def test_pageshow_sync_breakpoint_and_positions_select_visible(self):
+        # Verify pageshow (bfcache restore) re-syncs badge & Select All state
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.goto(f"{self.base}/discovery/queue")
+        self.browser.wait_for("document.getElementById('select-all-desktop') !== null", desc="queue ready")
+        ps = self.browser.eval("""(() => {
+            const desks = Array.from(document.querySelectorAll('.view-desktop input[name="candidate_ids"]'));
+            desks.forEach((el, idx) => { el.checked = idx === 0; });
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            const sa = document.getElementById('select-all-desktop');
+            return {count: document.getElementById('bulk-selected-count').textContent, saChecked: sa.checked, saInd: sa.indeterminate};
+        })()""")
+        self.assertEqual(ps, {"count": "1 selected", "saChecked": False, "saInd": True})
+
+        # Verify exact 767px vs 768px breakpoint handoff
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 767, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        time.sleep(0.15)
+        b767 = self.browser.eval("""(() => ({
+            mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
+            deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
+        }))()""")
+        self.assertEqual(b767, {"mobDis": False, "deskDis": True})
+
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 768, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        time.sleep(0.15)
+        b768 = self.browser.eval("""(() => ({
+            mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
+            deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
+        }))()""")
+        self.assertEqual(b768, {"mobDis": True, "deskDis": False})
+
+        # Insert one position and verify Applied <select> is not clipped at 1280x800
+        conn = sqlite3.connect(str(self.db))
+        try:
+            conn.execute(
+                "INSERT INTO positions (id, title, institution, location_country, status, application_status) "
+                "VALUES ('POS-CHEV-1', 'PhD ML Systems', 'Example University', 'Germany', 'new', 'applied')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.goto(f"{self.base}/positions")
+        self.browser.wait_for("document.querySelector('select[name=\"application_status\"]') !== null", desc="positions ready")
+        fit = self.browser.eval("""(() => {
+            const box = document.querySelector('div[role="region"][aria-label="Scrollable table"]');
+            const sel = box.querySelector('select[name="application_status"]');
+            const br = box.getBoundingClientRect();
+            const sr = sel.getBoundingClientRect();
+            return {scrollOverflow: box.scrollWidth > box.clientWidth + 1, selRight: sr.right, boxRight: br.right, fits: sr.right <= br.right + 1};
+        })()""")
+        self.assertTrue(fit["fits"], fit)
+
 
 if __name__ == "__main__":
     unittest.main()

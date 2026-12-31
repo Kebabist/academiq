@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -511,22 +511,26 @@ async def _academiq_http_exception_handler(request: Request, exc: StarletteHTTPE
 @app.exception_handler(Exception)
 async def _academiq_server_error_handler(request: Request, exc: Exception):
     accept = (request.headers.get("accept") or "").lower()
-    is_htmx = bool(request.headers.get("hx-request"))
-    if not is_htmx and request.method == "GET" and "text/html" in accept:
-        try:
-            resp = templates.TemplateResponse(
-                request,
-                "error.html",
-                {"status_code": 500, "detail": "Internal Server Error"},
-                status_code=500,
-            )
-        except Exception:
-            resp = HTMLResponse(
-                "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>500 - Academiq</title></head>"
-                "<body><h1>500 Internal Server Error</h1><p>An unexpected error occurred.</p>"
-                "<p><a href='/'>Back to Overview</a></p></body></html>",
-                status_code=500,
-            )
+    is_htmx = (request.headers.get("hx-request") or "").strip().lower() == "true"
+    method = request.method.upper()
+    if not is_htmx and "text/html" in accept and method in ("GET", "POST", "HEAD"):
+        if method == "HEAD":
+            resp = Response(status_code=500, media_type="text/html; charset=utf-8")
+        else:
+            try:
+                resp = templates.TemplateResponse(
+                    request,
+                    "error.html",
+                    {"status_code": 500, "detail": "Internal Server Error"},
+                    status_code=500,
+                )
+            except Exception:
+                resp = HTMLResponse(
+                    "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>500 - Academiq</title></head>"
+                    "<body><h1>500 Internal Server Error</h1><p>An unexpected error occurred.</p>"
+                    "<p><a href='/'>Back to Overview</a></p></body></html>",
+                    status_code=500,
+                )
     else:
         resp = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
     return _apply_security_headers(resp)
