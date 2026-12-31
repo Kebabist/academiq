@@ -31,7 +31,7 @@
  else 'bg-surface2 text-muted' }}">{{ dd }}d</span>
  {% endif %}
  </td>
- <td class="px-4 py-2.5">
+ <td class="px-4 py-2.5 hidden lg:table-cell">
  {% if p.professor_id %}
  <a href="/professor/{{ p.professor_id|path_seg }}" class="text-sm hover:text-accent">{{ p.professor_name or p.professor_id }}</a>
  {% elif p.professor_name %}

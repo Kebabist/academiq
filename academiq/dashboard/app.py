@@ -374,7 +374,7 @@ def _path_seg(value: object) -> str:
 
 
 def _dom_id(value: object) -> str:
-    """Return a stable HTML5/CSS-safe identifier token for arbitrary DB keys."""
+    """Return a stable HTML5-safe hex token; prepend a letter prefix (e.g. 'pos-row-') for CSS #id selectors."""
     raw = "" if value is None else str(value)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
@@ -492,7 +492,7 @@ def _include_hidden(request: Request) -> bool:
 @app.exception_handler(StarletteHTTPException)
 async def _academiq_http_exception_handler(request: Request, exc: StarletteHTTPException):
     accept = (request.headers.get("accept") or "").lower()
-    is_htmx = bool(request.headers.get("hx-request"))
+    is_htmx = (request.headers.get("hx-request") or "").strip().lower() == "true"
     if (
         exc.status_code == 404
         and not is_htmx

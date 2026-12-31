@@ -141,11 +141,105 @@ class ExportConcurrencyTests(_TempDbCase):
         self.assertTrue(any("preserved at" in line for line in cm.output))
         bak_dirs = [p for p in self.dir.iterdir() if p.name.startswith(".rollback_export-bak-")]
         self.assertEqual(len(bak_dirs), 1)
-        self.assertGreaterEqual(len(list(bak_dirs[0].iterdir())), 1)
+        self.assertTrue((bak_dirs[0] / "scholarships.csv").is_file())
         self.assertEqual((out / "export_manifest.json").read_text(encoding="utf-8"), old_manifest)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "untouched")
         shutil.rmtree(bak_dirs[0], ignore_errors=True)
         self.assertNotEqual(old_json, "")
+
+    def test_export_baseexception_preserves_backup_and_complete_rollback_cleans_up(self) -> None:
+        sdb.create_scholarship({"name": "Base Sch", "university": "U1", "country": "DE"})
+        out = self.dir / "base_exc_export"
+        sexp.export_all(self.db_path, out)
+        old_json = (out / "funding_database.json").read_text(encoding="utf-8")
+        sdb.create_scholarship({"name": "New Sch", "university": "U2", "country": "FR"})
+        real_replace = Path.replace
+        count = {"n": 0}
+
+        def interrupt_replace(self_p: Path, target: Path):
+            if target.parent == out and self_p.parent != out and "-bak-" not in self_p.parent.name:
+                count["n"] += 1
+                if count["n"] == 3:
+                    raise KeyboardInterrupt("simulated SIGINT")
+            return real_replace(self_p, target)
+
+        with mock.patch.object(Path, "replace", interrupt_replace):
+            with self.assertRaises(KeyboardInterrupt):
+                sexp.export_all(self.db_path, out)
+        bak_dirs = [p for p in self.dir.iterdir() if p.name.startswith(".base_exc_export-bak-")]
+        self.assertEqual(len(bak_dirs), 1)
+        self.assertGreaterEqual(len(list(bak_dirs[0].iterdir())), 1)
+        shutil.rmtree(bak_dirs[0], ignore_errors=True)
+
+        # Clean rollback restores original file and removes rollback_dir
+        count["n"] = 0
+        def fail_once(self_p: Path, target: Path):
+            if target.parent == out and self_p.parent != out and "-bak-" not in self_p.parent.name:
+                count["n"] += 1
+                if count["n"] == 3:
+                    raise OSError("clean rollback")
+            return real_replace(self_p, target)
+
+        with mock.patch.object(Path, "replace", fail_once):
+            with self.assertRaises(OSError):
+                sexp.export_all(self.db_path, out)
+        self.assertEqual([p for p in self.dir.iterdir() if p.name.startswith(".base_exc_export-bak-")], [])
+        self.assertEqual((out / "funding_database.json").read_text(encoding="utf-8"), old_json)
+
+    def test_export_rejects_nan_timeout_resolves_dot_and_serializes_across_processes(self) -> None:
+        import subprocess
+        import sys
+        import time
+
+        with self.assertRaises(ValueError):
+            sexp.export_all(self.db_path, self.dir / "nan_out", lock_timeout=float("nan"))
+
+        # Relative Path('.') resolves to parent outside target dir (never inside itself)
+        dot_parent = self.dir / "dot_parent"
+        dot_target = dot_parent / "dot_target"
+        dot_target.mkdir(parents=True)
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(str(dot_target))
+            td, sp = sexp._validate_and_resolve_target(Path("."))
+            self.assertEqual(td, dot_target.resolve())
+            self.assertEqual(sp, dot_parent.resolve())
+        finally:
+            os.chdir(prev_cwd)
+
+        # Cross-process OS advisory lock contention
+        cross_out = self.dir / "xproc_export"
+        target_key = os.path.normcase(str(cross_out.resolve(strict=False)))
+        repo_root = str(Path(__file__).resolve().parents[1])
+        holder_code = (
+            f"import sys; sys.path.insert(0, {repo_root!r}); "
+            "from academiq import scholarships_export as s; "
+            f"cm = s._export_target_lock({target_key!r}, timeout=5.0); "
+            "cm.__enter__(); print('LOCKED', flush=True); sys.stdin.readline(); cm.__exit__(None, None, None)"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", holder_code],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "LOCKED")
+            t0 = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                sexp.export_all(self.db_path, cross_out, lock_timeout=0.15)
+            self.assertLess(time.monotonic() - t0, 3.0)
+        finally:
+            if proc.stdin:
+                proc.stdin.write("\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+            proc.wait(timeout=5)
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
 
     def test_export_dangling_symlink_fails_closed_if_symlinks_supported(self) -> None:
         sym = self.dir / "dangling_export"
@@ -306,6 +400,7 @@ class CustomSourceDeletionTests(_TempDbCase):
     def test_delete_custom_source_reconciles_duplicates_and_rolls_back(self) -> None:
         conn = dstore.connect(self.db_path)
         try:
+            dstore.seed_sources(conn)
             ok, err = dstore.add_custom_source(
                 conn, source_id="cust_src_a", organization="Org A",
                 urls=["https://a.example.org/list"], connector="official_page",
@@ -331,16 +426,34 @@ class CustomSourceDeletionTests(_TempDbCase):
                 "VALUES ('ror', ?, 'scholarship', 'Entity Dup', 'https://b.example.org/2', 'b-2', ?, 'scholarship', 'SCH-1', 'confident', 'duplicate')",
                 (run_b, cid_a),
             ).lastrowid
+            # Case B candidate (not 'duplicate', but matched custom source candidate)
+            cid_possible = conn.execute(
+                "INSERT INTO discovery_candidates (source_id, run_id, entity_type, name, url, dedup_key, duplicate_of, "
+                "match_confidence, match_reason, review_status) "
+                "VALUES ('ror', ?, 'scholarship', 'Possible Dup', 'https://b.example.org/3', 'b-3', ?, 'possible', 'matched #1', 'pending')",
+                (run_b, cid_a),
+            ).lastrowid
+            dstore.set_cache_fingerprint(conn, "cust_src_a", "https://a.example.org/list", "fp-123")
+            dstore.set_cache_fingerprint(conn, "ror", "https://ror.org/keep", "fp-keep")
             conn.commit()
 
-            # Simulate a prior SELECT before calling delete_custom_source
-            conn.execute("SELECT COUNT(*) FROM discovery_sources").fetchone()
+            # Built-in source deletion refused
+            ok_bi, msg_bi = dstore.delete_custom_source(conn, "ror")
+            self.assertFalse(ok_bi)
+            self.assertIn("built-in", msg_bi.lower())
 
-            # Verify rollback preserves source and surviving duplicate state on failure
+            # Test SAVEPOINT rollback inside caller-owned transaction (in_transaction == True)
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO discovery_settings (key, value) VALUES ('outer_keep', '1')"
+            )
+            self.assertTrue(conn.in_transaction)
             real_exec = conn.execute
+
             class _BoomConn:
                 def __getattr__(self, name):
                     return getattr(conn, name)
+
                 def execute(self, sql, params=()):
                     if "DELETE FROM discovery_sources" in sql:
                         raise sqlite3.OperationalError("injected delete failure")
@@ -348,13 +461,15 @@ class CustomSourceDeletionTests(_TempDbCase):
 
             with self.assertRaises(sqlite3.OperationalError):
                 dstore.delete_custom_source(_BoomConn(), "cust_src_a")  # type: ignore[arg-type]
+            conn.commit()
+            self.assertEqual(dstore.get_setting(conn, "outer_keep"), "1")
             self.assertIsNotNone(dstore.get_source(conn, "cust_src_a"))
             still_dup = conn.execute(
                 "SELECT review_status, duplicate_of FROM discovery_candidates WHERE id=?", (cid_orphan,)
             ).fetchone()
             self.assertEqual((still_dup["review_status"], still_dup["duplicate_of"]), ("duplicate", cid_a))
 
-            # Real delete succeeds and reconciles surviving candidates
+            # Real delete succeeds and reconciles surviving candidates + cache fingerprints
             ok_rm, _ = dstore.delete_custom_source(conn, "cust_src_a")
             self.assertTrue(ok_rm)
             orphan = conn.execute(
@@ -367,6 +482,18 @@ class CustomSourceDeletionTests(_TempDbCase):
             ).fetchone()
             self.assertEqual((hist["action"], hist["old_status"], hist["new_status"]),
                              ("recheck", "duplicate", "needs_review"))
+            poss = conn.execute(
+                "SELECT review_status, duplicate_of, match_confidence FROM discovery_candidates WHERE id=?", (cid_possible,)
+            ).fetchone()
+            self.assertEqual((poss["review_status"], poss["duplicate_of"], poss["match_confidence"]),
+                             ("pending", None, "new"))
+            poss_hist = conn.execute(
+                "SELECT action, old_status, new_status FROM discovery_review_history WHERE candidate_id=?", (cid_possible,)
+            ).fetchone()
+            self.assertEqual((poss_hist["action"], poss_hist["old_status"], poss_hist["new_status"]),
+                             ("recheck", "pending", "pending"))
+            self.assertEqual(dstore.get_cache_fingerprint(conn, "cust_src_a", "https://a.example.org/list"), "")
+            self.assertEqual(dstore.get_cache_fingerprint(conn, "ror", "https://ror.org/keep"), "fp-keep")
             ent = conn.execute(
                 "SELECT review_status, duplicate_of FROM discovery_candidates WHERE id=?", (cid_entity,)
             ).fetchone()
@@ -525,15 +652,36 @@ class GmailClientHardeningTests(_TempDbCase):
         self.assertIn("permissions", str(ctx.exception).lower())
         self.assertEqual(tp.read_text(encoding="utf-8"), original)
 
-        # run_oauth_flow with creds.scopes is None fails closed without writing token
+        # run_oauth_flow with creds.scopes is None, broadened scope, or OSError fails closed without writing token
         tp2 = self.dir / "oauth_token.json"
-        bad_creds = types.SimpleNamespace(
-            token="t", refresh_token="r", token_uri="u", client_id="i", client_secret="s", scopes=None
+        for bad_scopes in (None, ["https://www.googleapis.com/auth/gmail.modify"]):
+            bad_creds = types.SimpleNamespace(
+                token="t", refresh_token="r", token_uri="u", client_id="i", client_secret="s", scopes=bad_scopes
+            )
+            with mock.patch.dict(sys.modules, self._fake_google_modules(flow_creds=bad_creds)):
+                with self.assertRaises(gclient.GmailUnavailable):
+                    gclient.run_oauth_flow(self.dir / "client_secret.json", tp2)
+            self.assertFalse(tp2.exists())
+
+        good_creds = types.SimpleNamespace(
+            token="t", refresh_token="r", token_uri="u", client_id="i", client_secret="s", scopes=[gclient.SCOPES[0]]
         )
-        with mock.patch.dict(sys.modules, self._fake_google_modules(flow_creds=bad_creds)):
-            with self.assertRaises(gclient.GmailUnavailable):
-                gclient.run_oauth_flow(self.dir / "client_secret.json", tp2)
+        with mock.patch.dict(sys.modules, self._fake_google_modules(flow_creds=good_creds)):
+            with mock.patch.object(gclient, "save_token", side_effect=OSError("disk full /priv/path")):
+                with self.assertRaises(gclient.GmailUnavailable) as ctx2:
+                    gclient.run_oauth_flow(self.dir / "client_secret.json", tp2)
+        self.assertNotIn("/priv/path", str(ctx2.exception))
         self.assertFalse(tp2.exists())
+
+        # get_service rejects missing/broadened scopes in token JSON before building service
+        tp_bad = self.dir / "bad_scope_token.json"
+        tp_bad.write_text(json.dumps({
+            "token": "t", "refresh_token": "r", "token_uri": "u", "client_id": "i", "client_secret": "s",
+            "scopes": ["https://mail.google.com/"],
+        }), encoding="utf-8")
+        with mock.patch.dict(sys.modules, mods):
+            with self.assertRaises(gclient.GmailUnavailable):
+                gclient.get_service(tp_bad)
 
 
 class CsRankingsStreamingTests(_TempDbCase):
@@ -614,14 +762,24 @@ class CsRankingsStreamingTests(_TempDbCase):
             with mock.patch.object(csr, "_MAX_CSV_BYTES", 20):
                 with self.assertRaises(ValueError):
                     csr.refresh_cache(cache, client=self._mock_client(lambda _: _Resp([b"x" * 25])), force=True, log=lambda *_: None)
-            # Truncated body
-            with self.assertRaises(ValueError):
-                csr.refresh_cache(
-                    cache,
-                    client=self._mock_client(lambda _: _Resp([b"institution,region,countryabbrv\n"], headers={"content-length": "999"})),
-                    force=True,
-                    log=lambda *_: None,
-                )
+            # Truncated body (absent or identity content-encoding)
+            for hdrs in ({"content-length": "999"}, {"content-length": "999", "content-encoding": "identity"}):
+                with self.assertRaises(ValueError):
+                    csr.refresh_cache(
+                        cache,
+                        client=self._mock_client(lambda _: _Resp([b"institution,region,countryabbrv\n"], headers=hdrs)),
+                        force=True,
+                        log=lambda *_: None,
+                    )
+            # Empty 0-byte body and invalid UTF-8 header rejected
+            for bad_chunk in (b"", b"\xff\xfeinstitution,region,countryabbrv\n"):
+                with self.assertRaises(ValueError):
+                    csr.refresh_cache(
+                        cache,
+                        client=self._mock_client(lambda _: _Resp([bad_chunk])),
+                        force=True,
+                        log=lambda *_: None,
+                    )
             # Invalid CSV header
             with self.assertRaises(ValueError):
                 csr.refresh_cache(
@@ -647,6 +805,18 @@ class CsRankingsStreamingTests(_TempDbCase):
                         force=True,
                         log=lambda *_: None,
                     )
+            # gzip content-encoding bypasses raw content-length mismatch
+            gzip_cache = self.dir / "csr_gzip"
+            csr.refresh_cache(
+                gzip_cache,
+                client=self._mock_client(lambda _: _Resp(
+                    [b"institution,region,countryabbrv\nGzUni,europe,de\n"],
+                    headers={"content-encoding": "gzip", "content-length": "999"},
+                )),
+                force=True,
+                log=lambda *_: None,
+            )
+            self.assertIn("GzUni", (gzip_cache / "institutions.csv").read_text(encoding="utf-8"))
 
         self.assertIn("GoodUni", dst.read_text(encoding="utf-8"))
         self.assertEqual([p.name for p in cache.iterdir()], ["institutions.csv"])

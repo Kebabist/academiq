@@ -124,8 +124,11 @@ def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
     """Stream any missing/older-than-a-week dataset files to temp files with byte cap."""
     cache.mkdir(parents=True, exist_ok=True)
     own_client = client is None
-    client = client or httpx.Client(timeout=60, follow_redirects=True, trust_env=False)
+    client_to_close: httpx.Client | None = None
     try:
+        if client is None:
+            client_to_close = httpx.Client(timeout=60, follow_redirects=True, trust_env=False)
+            client = client_to_close
         for fname in NEEDED_FILES:
             dst = cache / fname
             if not force and dst.exists() and (time.time() - dst.stat().st_mtime) < 7 * 86400:
@@ -149,13 +152,13 @@ def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
                         os.fsync(f.fileno())
                     content_encoding = (r.headers.get("content-encoding") or "").strip().lower()
                     content_length = (r.headers.get("content-length") or "").strip()
-                    if not content_encoding and content_length.isascii() and content_length.isdigit():
+                    if content_encoding in ("", "identity") and content_length.isascii() and content_length.isdigit():
                         expected = int(content_length)
                         if written < expected:
                             raise ValueError(f"{fname} response truncated ({written} of {expected} bytes)")
                 _validate_csv_header(tmp, fname)
                 tmp.replace(dst)
-            except Exception:
+            except BaseException:
                 if fd >= 0:
                     try:
                         os.close(fd)
@@ -164,8 +167,8 @@ def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
                 tmp.unlink(missing_ok=True)
                 raise
     finally:
-        if own_client:
-            client.close()
+        if own_client and client_to_close is not None:
+            client_to_close.close()
 
 
 def load_datasets(cache: Path) -> tuple[dict[str, dict], dict[str, str], list[dict]]:

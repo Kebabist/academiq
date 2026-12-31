@@ -587,7 +587,7 @@ class DiscoveryBrowserTests(unittest.TestCase):
 
         # Verify exact 767px vs 768px breakpoint handoff
         self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 767, "height": 800, "deviceScaleFactor": 1, "mobile": False})
-        time.sleep(0.15)
+        self.browser.wait_for("window.innerWidth === 767", desc="viewport 767")
         b767 = self.browser.eval("""(() => ({
             mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
             deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
@@ -595,14 +595,14 @@ class DiscoveryBrowserTests(unittest.TestCase):
         self.assertEqual(b767, {"mobDis": False, "deskDis": True})
 
         self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 768, "height": 800, "deviceScaleFactor": 1, "mobile": False})
-        time.sleep(0.15)
+        self.browser.wait_for("window.innerWidth === 768", desc="viewport 768")
         b768 = self.browser.eval("""(() => ({
             mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
             deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
         }))()""")
         self.assertEqual(b768, {"mobDis": True, "deskDis": False})
 
-        # Insert one position and verify Applied <select> is not clipped at 1280x800
+        # Insert one position and verify Contact column parity (768px) and Applied <select> fit (1280px)
         conn = sqlite3.connect(str(self.db))
         try:
             conn.execute(
@@ -612,9 +612,19 @@ class DiscoveryBrowserTests(unittest.TestCase):
             conn.commit()
         finally:
             conn.close()
-        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 768, "height": 800, "deviceScaleFactor": 1, "mobile": False})
         self.browser.goto(f"{self.base}/positions")
-        self.browser.wait_for("document.querySelector('select[name=\"application_status\"]') !== null", desc="positions ready")
+        self.browser.wait_for("document.querySelector('select[name=\"application_status\"]') !== null", desc="positions 768 ready")
+        col_parity = self.browser.eval("""(() => {
+            const vis = el => getComputedStyle(el).display !== 'none';
+            const th = Array.from(document.querySelectorAll('table thead th')).filter(vis).length;
+            const td = Array.from(document.querySelectorAll('table tbody tr td')).filter(vis).length;
+            return {th, td};
+        })()""")
+        self.assertEqual(col_parity["th"], col_parity["td"], col_parity)
+
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.wait_for("window.innerWidth === 1280", desc="viewport 1280")
         fit = self.browser.eval("""(() => {
             const box = document.querySelector('div[role="region"][aria-label="Scrollable table"]');
             const sel = box.querySelector('select[name="application_status"]');
@@ -623,6 +633,7 @@ class DiscoveryBrowserTests(unittest.TestCase):
             return {scrollOverflow: box.scrollWidth > box.clientWidth + 1, selRight: sr.right, boxRight: br.right, fits: sr.right <= br.right + 1};
         })()""")
         self.assertTrue(fit["fits"], fit)
+        self.assertFalse(fit["scrollOverflow"], fit)
 
 
 if __name__ == "__main__":

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import csv
+import errno
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
@@ -578,25 +581,64 @@ def write_markdowns(data: dict[str, Any], out: Path) -> dict[str, str]:
     return files
 
 
+def _is_lock_contention(exc: OSError) -> bool:
+    if isinstance(exc, BlockingIOError):
+        return True
+    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK):
+        return True
+    return getattr(exc, "winerror", None) in (32, 33)
+
+
+def _open_lockfile(digest: str) -> int:
+    """Open a per-target lockfile safely, refusing symlinks and foreign owners."""
+    base = Path(tempfile.gettempdir())
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        lock_dir = base / f"academiq-export-locks-{uid}"
+        lock_dir.mkdir(mode=0o700, exist_ok=True)
+        dst_st = os.lstat(lock_dir)
+        if not stat.S_ISDIR(dst_st.st_mode) or dst_st.st_uid != uid:
+            raise PermissionError(f"Unsafe export lock directory: {lock_dir}")
+    else:
+        lock_dir = base
+    lock_path = lock_dir / f"academiq-export-{digest}.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(lock_path), flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"Export lock path is not a regular file: {lock_path}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise PermissionError(f"Export lock file is not owned by current user: {lock_path}")
+        if st.st_size == 0:
+            os.write(fd, b"0")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextmanager
 def _export_target_lock(target_key: str, timeout: float = _DEFAULT_LOCK_TIMEOUT_S):
     """Serialize concurrent exports targeting the same canonical directory.
 
     Combines a bounded reference-counted in-process lock with a cross-process
-    OS advisory lock file placed in the system temp directory so the export
-    parent folder stays clean and crashed processes release automatically.
+    OS advisory lock file placed in a private per-user temp directory (POSIX)
+    or system temp directory (Windows) so the export parent folder stays clean
+    and crashed processes release automatically.
     """
-    if timeout < 0:
-        raise ValueError("lock_timeout must be non-negative")
+    if not math.isfinite(timeout) or timeout < 0:
+        raise ValueError("lock_timeout must be a finite non-negative number")
+    norm_key = os.path.normcase(target_key)
     deadline = time.monotonic() + timeout
     with _EXPORT_LOCKS_GUARD:
-        entry = _EXPORT_LOCKS.get(target_key)
+        entry = _EXPORT_LOCKS.get(norm_key)
         if entry is None:
             tlock = threading.Lock()
-            _EXPORT_LOCKS[target_key] = (tlock, 1)
+            _EXPORT_LOCKS[norm_key] = (tlock, 1)
         else:
             tlock, count = entry
-            _EXPORT_LOCKS[target_key] = (tlock, count + 1)
+            _EXPORT_LOCKS[norm_key] = (tlock, count + 1)
     acquired_thread = False
     fd: int | None = None
     try:
@@ -605,11 +647,8 @@ def _export_target_lock(target_key: str, timeout: float = _DEFAULT_LOCK_TIMEOUT_
         if not acquired_thread:
             raise TimeoutError(f"Timed out waiting for export lock on {target_key}")
 
-        digest = hashlib.sha256(os.path.normcase(target_key).encode("utf-8")).hexdigest()[:24]
-        lock_path = Path(tempfile.gettempdir()) / f"academiq-export-{digest}.lock"
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
-        if os.fstat(fd).st_size == 0:
-            os.write(fd, b"0")
+        digest = hashlib.sha256(norm_key.encode("utf-8")).hexdigest()[:24]
+        fd = _open_lockfile(digest)
         while True:
             try:
                 if fcntl is not None:
@@ -619,6 +658,8 @@ def _export_target_lock(target_key: str, timeout: float = _DEFAULT_LOCK_TIMEOUT_
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                 break
             except OSError as exc:
+                if not _is_lock_contention(exc):
+                    raise
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for cross-process export lock on {target_key}") from exc
                 time.sleep(0.05)
@@ -640,13 +681,13 @@ def _export_target_lock(target_key: str, timeout: float = _DEFAULT_LOCK_TIMEOUT_
         if acquired_thread:
             tlock.release()
         with _EXPORT_LOCKS_GUARD:
-            cur = _EXPORT_LOCKS.get(target_key)
+            cur = _EXPORT_LOCKS.get(norm_key)
             if cur is not None:
                 lock_obj, count = cur
                 if count <= 1:
-                    _EXPORT_LOCKS.pop(target_key, None)
+                    _EXPORT_LOCKS.pop(norm_key, None)
                 else:
-                    _EXPORT_LOCKS[target_key] = (lock_obj, count - 1)
+                    _EXPORT_LOCKS[norm_key] = (lock_obj, count - 1)
 
 
 def _validate_and_resolve_target(out: Path) -> tuple[Path, Path]:
@@ -665,10 +706,11 @@ def _validate_and_resolve_target(out: Path) -> tuple[Path, Path]:
         return resolved, resolved.parent
     if out.exists() and not out.is_dir():
         raise NotADirectoryError(f"Export target is not a directory: {out}")
-    parent = out.parent
+    resolved = out.resolve(strict=False)
+    parent = resolved.parent
     parent.mkdir(parents=True, exist_ok=True)
     parent_resolved = parent.resolve()
-    return parent_resolved / out.name, parent_resolved
+    return parent_resolved / resolved.name, parent_resolved
 
 
 def export_all(db_path: str | Path, out_dir: str | Path, *, lock_timeout: float = _DEFAULT_LOCK_TIMEOUT_S) -> dict[str, Any]:
@@ -682,98 +724,113 @@ def export_all(db_path: str | Path, out_dir: str | Path, *, lock_timeout: float 
       backup-and-replace with ``export_manifest.json`` written last and full
       rollback attempted on failure; this is NOT crash-atomic across a sudden
       OS power loss mid-loop.
-    - If rollback fails, the backup directory is preserved and its path is
-      logged and included in the raised ``OSError``.
+    - On ``BaseException`` (e.g. SIGINT) or incomplete rollback, the backup
+      directory is preserved and (for rollback errors) logged and named in the
+      raised ``OSError``.
     """
     out = Path(out_dir)
-    target_dir, stage_parent = _validate_and_resolve_target(out)
-    target_key = str(target_dir.resolve(strict=False))
-
-    with _export_target_lock(target_key, timeout=lock_timeout):
-        # Re-validate after acquiring lock in case target changed while waiting.
+    if not math.isfinite(lock_timeout) or lock_timeout < 0:
+        raise ValueError("lock_timeout must be a finite non-negative number")
+    for _ in range(3):
         target_dir, stage_parent = _validate_and_resolve_target(out)
-        data = gather(db_path)
-        prefix = f".{target_dir.name or 'export'}-"
-        stage_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(stage_parent)))
-        try:
-            staged_files: dict[str, str] = {}
-            staged_files.update(write_csvs(data, stage_dir))
-            staged_files.update(write_markdowns(data, stage_dir))
+        target_key = os.path.normcase(str(target_dir.resolve(strict=False)))
+        with _export_target_lock(target_key, timeout=lock_timeout):
+            rechecked_dir, stage_parent = _validate_and_resolve_target(out)
+            rechecked_key = os.path.normcase(str(rechecked_dir.resolve(strict=False)))
+            if rechecked_key != target_key:
+                # Symlink retargeted while waiting for lock; retry against new target.
+                continue
+            target_dir = rechecked_dir
+            return _export_all_locked(db_path, target_dir, stage_parent)
+    raise RuntimeError(f"Export target kept changing concurrently: {out}")
 
-            json_path = stage_dir / "funding_database.json"
-            json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-            staged_files["json"] = str(json_path)
 
-            xlsx_path = stage_dir / "funding_database.xlsx"
-            write_xlsx(data, xlsx_path)
-            staged_files["xlsx"] = str(xlsx_path)
+def _export_all_locked(db_path: str | Path, target_dir: Path, stage_parent: Path) -> dict[str, Any]:
+    data = gather(db_path)
+    prefix = f".{target_dir.name or 'export'}-"
+    stage_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(stage_parent)))
+    try:
+        staged_files: dict[str, str] = {}
+        staged_files.update(write_csvs(data, stage_dir))
+        staged_files.update(write_markdowns(data, stage_dir))
 
-            out_resolved = target_dir.resolve(strict=False)
-            final_files = {key: str(target_dir / Path(sp).name) for key, sp in staged_files.items()}
-            final_files["manifest"] = str(target_dir / "export_manifest.json")
-            manifest = {
-                "generated_at": data["metadata"]["generated_at"],
-                "snapshot": SNAPSHOT_FLAG,
-                "source_database": data["metadata"]["source_database"],
-                "out_dir": str(out_resolved),
-                "files": final_files,
-                "counts": data["metadata"]["counts"],
-            }
-            tmp_manifest = stage_dir / "export_manifest.json"
-            tmp_manifest.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf-8")
-            # Keep manifest last so a midway failure never publishes a partial manifest.
-            staged_files["manifest"] = str(tmp_manifest)
+        json_path = stage_dir / "funding_database.json"
+        json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        staged_files["json"] = str(json_path)
 
-            if not target_dir.exists() and not target_dir.is_symlink():
-                stage_dir.rename(target_dir)
-                return manifest
+        xlsx_path = stage_dir / "funding_database.xlsx"
+        write_xlsx(data, xlsx_path)
+        staged_files["xlsx"] = str(xlsx_path)
 
-            rollback_dir = Path(tempfile.mkdtemp(prefix=f"{prefix}bak-", dir=str(stage_parent)))
-            backed_up: list[tuple[Path, Path]] = []
-            created: list[Path] = []
-            rollback_errors: list[str] = []
-            try:
-                for sp in staged_files.values():
-                    src_file = Path(sp)
-                    dst_file = target_dir / src_file.name
-                    if dst_file.is_dir() and not dst_file.is_symlink():
-                        raise IsADirectoryError(f"Export file path collides with directory: {dst_file}")
-                    if dst_file.exists() or dst_file.is_symlink():
-                        bak_file = rollback_dir / src_file.name
-                        dst_file.replace(bak_file)
-                        backed_up.append((bak_file, dst_file))
-                    else:
-                        created.append(dst_file)
-                    src_file.replace(dst_file)
-            except Exception as exc:
-                for dst_file in created:
-                    try:
-                        dst_file.unlink(missing_ok=True)
-                    except OSError as rb_exc:
-                        rollback_errors.append(f"unlink {dst_file.name}: {rb_exc}")
-                for bak_file, dst_file in reversed(backed_up):
-                    if bak_file.exists() or bak_file.is_symlink():
-                        try:
-                            bak_file.replace(dst_file)
-                        except OSError as rb_exc:
-                            rollback_errors.append(f"restore {dst_file.name}: {rb_exc}")
-                if rollback_errors:
-                    _LOG.warning(
-                        "Export rollback incomplete; backup directory preserved at %s (%s)",
-                        rollback_dir,
-                        "; ".join(rollback_errors),
-                    )
-                    raise OSError(
-                        f"Export failed ({exc}) and rollback was incomplete; "
-                        f"recoverable backups preserved at {rollback_dir}"
-                    ) from exc
-                raise
-            finally:
-                if not rollback_errors:
-                    shutil.rmtree(rollback_dir, ignore_errors=True)
+        out_resolved = target_dir.resolve(strict=False)
+        final_files = {key: str(target_dir / Path(sp).name) for key, sp in staged_files.items()}
+        final_files["manifest"] = str(target_dir / "export_manifest.json")
+        manifest = {
+            "generated_at": data["metadata"]["generated_at"],
+            "snapshot": SNAPSHOT_FLAG,
+            "source_database": data["metadata"]["source_database"],
+            "out_dir": str(out_resolved),
+            "files": final_files,
+            "counts": data["metadata"]["counts"],
+        }
+        tmp_manifest = stage_dir / "export_manifest.json"
+        tmp_manifest.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf-8")
+        # Keep manifest last so a midway failure never publishes a partial manifest.
+        staged_files["manifest"] = str(tmp_manifest)
+
+        if not target_dir.exists() and not target_dir.is_symlink():
+            stage_dir.rename(target_dir)
             return manifest
+
+        rollback_dir = Path(tempfile.mkdtemp(prefix=f"{prefix}bak-", dir=str(stage_parent)))
+        backed_up: list[tuple[Path, Path]] = []
+        created: list[Path] = []
+        rollback_errors: list[str] = []
+        clean_rollback_dir = False
+        try:
+            for sp in staged_files.values():
+                src_file = Path(sp)
+                dst_file = target_dir / src_file.name
+                if dst_file.is_dir() and not dst_file.is_symlink():
+                    raise IsADirectoryError(f"Export file path collides with directory: {dst_file}")
+                if dst_file.exists() or dst_file.is_symlink():
+                    bak_file = rollback_dir / src_file.name
+                    dst_file.replace(bak_file)
+                    backed_up.append((bak_file, dst_file))
+                else:
+                    created.append(dst_file)
+                src_file.replace(dst_file)
+            clean_rollback_dir = True
+        except Exception as exc:
+            for dst_file in created:
+                try:
+                    dst_file.unlink(missing_ok=True)
+                except OSError as rb_exc:
+                    rollback_errors.append(f"unlink {dst_file.name}: {rb_exc}")
+            for bak_file, dst_file in reversed(backed_up):
+                if bak_file.exists() or bak_file.is_symlink():
+                    try:
+                        bak_file.replace(dst_file)
+                    except OSError as rb_exc:
+                        rollback_errors.append(f"restore {dst_file.name}: {rb_exc}")
+            if rollback_errors:
+                _LOG.warning(
+                    "Export rollback incomplete; backup directory preserved at %s (%s)",
+                    rollback_dir,
+                    "; ".join(rollback_errors),
+                )
+                raise OSError(
+                    f"Export failed ({exc}) and rollback was incomplete; "
+                    f"recoverable backups preserved at {rollback_dir}"
+                ) from exc
+            clean_rollback_dir = True
+            raise
         finally:
-            shutil.rmtree(stage_dir, ignore_errors=True)
+            if clean_rollback_dir:
+                shutil.rmtree(rollback_dir, ignore_errors=True)
+        return manifest
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def default_export_dir(db_path: str | Path) -> Path:

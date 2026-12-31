@@ -263,18 +263,26 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
     reopened as ``needs_review`` (with ``match_confidence='new'`` and an audit
     history entry) so reviewers can re-evaluate them.
     """
-    started_txn = False
-    if not conn.in_transaction:
+    use_savepoint = conn.in_transaction
+    sp_name = "sp_delete_custom_source"
+    if use_savepoint:
+        conn.execute(f"SAVEPOINT {sp_name}")
+    else:
         conn.execute("BEGIN IMMEDIATE")
-        started_txn = True
     try:
         src = get_source(conn, source_id)
         if not src:
-            if started_txn:
+            if use_savepoint:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            else:
                 conn.rollback()
             return False, "Source not found."
         if not src.get("is_custom"):
-            if started_txn:
+            if use_savepoint:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            else:
                 conn.rollback()
             return False, "Built-in registry sources cannot be deleted; disable the source instead."
 
@@ -310,6 +318,11 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
                        WHERE id=?""",
                     ("Prior duplicate target source was removed; re-review required.", ts, cid),
                 )
+                conn.execute(
+                    """INSERT INTO discovery_review_history(candidate_id, action, old_status, new_status, note, reviewer, at)
+                       VALUES (?, 'recheck', ?, ?, ?, 'system', ?)""",
+                    (cid, old_status, old_status, f"Cleared duplicate pointer: custom source '{source_id}' was deleted.", ts),
+                )
             else:
                 conn.execute(
                     "UPDATE discovery_candidates SET duplicate_of=NULL, updated_at=? WHERE id=?",
@@ -329,11 +342,21 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
         conn.execute("DELETE FROM discovery_candidates WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_source_documents WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_runs WHERE source_id=?", (source_id,))
+        escaped_sid = source_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        conn.execute(
+            "DELETE FROM discovery_settings WHERE key LIKE ? ESCAPE '\\'",
+            (f"doc_cache_fp:{escaped_sid}:%",),
+        )
         conn.execute("DELETE FROM discovery_sources WHERE id=? AND is_custom=1", (source_id,))
-        if started_txn:
+        if use_savepoint:
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        else:
             conn.commit()
     except Exception:
-        if started_txn:
+        if use_savepoint:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        else:
             conn.rollback()
         raise
     return True, f"Deleted custom source '{source_id}'."
