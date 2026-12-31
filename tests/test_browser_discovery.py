@@ -585,22 +585,30 @@ class DiscoveryBrowserTests(unittest.TestCase):
         })()""")
         self.assertEqual(ps, {"count": "1 selected", "saChecked": False, "saInd": True})
 
-        # Verify exact 767px vs 768px breakpoint handoff
-        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 767, "height": 800, "deviceScaleFactor": 1, "mobile": False})
-        self.browser.wait_for("window.innerWidth === 767", desc="viewport 767")
-        b767 = self.browser.eval("""(() => ({
-            mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
-            deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
-        }))()""")
-        self.assertEqual(b767, {"mobDis": False, "deskDis": True})
-
-        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 768, "height": 800, "deviceScaleFactor": 1, "mobile": False})
-        self.browser.wait_for("window.innerWidth === 768", desc="viewport 768")
-        b768 = self.browser.eval("""(() => ({
-            mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
-            deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
-        }))()""")
-        self.assertEqual(b768, {"mobDis": True, "deskDis": False})
+        # Verify exact 767px vs 768px breakpoint handoff in both directions.
+        # Wait for both viewport width and listener-synced disabled flags (Chromium
+        # updates window.innerWidth before queued matchMedia/resize handlers run).
+        for width, exp_mob_dis, exp_desk_dis in (
+            (767, False, True),
+            (768, True, False),
+            (767, False, True),
+            (768, True, False),
+        ):
+            self.browser.cdp.call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+            )
+            self.browser.wait_for(
+                f"window.innerWidth === {width}"
+                f" && document.querySelector('.view-mobile input[name=\"candidate_ids\"]').disabled === {str(exp_mob_dis).lower()}"
+                f" && document.querySelector('.view-desktop input[name=\"candidate_ids\"]').disabled === {str(exp_desk_dis).lower()}",
+                desc=f"viewport {width} breakpoint sync (mobDis={exp_mob_dis}, deskDis={exp_desk_dis})",
+            )
+            state = self.browser.eval("""(() => ({
+                mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
+                deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
+            }))()""")
+            self.assertEqual(state, {"mobDis": exp_mob_dis, "deskDis": exp_desk_dis})
 
         # Insert one position and verify Contact column parity (768px) and Applied <select> fit (1280px)
         conn = sqlite3.connect(str(self.db))
