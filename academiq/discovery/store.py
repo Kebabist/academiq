@@ -256,12 +256,66 @@ def add_custom_source(
 
 
 def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool, str]:
-    src = get_source(conn, source_id)
-    if not src:
-        return False, "Source not found."
-    if not src.get("is_custom"):
-        return False, "Built-in registry sources cannot be deleted; disable the source instead."
+    """Delete a custom discovery source and reconcile surviving duplicate references.
+
+    Invariant: no surviving candidate may remain ``review_status='duplicate'``
+    with a cleared ``duplicate_of`` and no ``matched_entity_id``. Such rows are
+    reopened as ``needs_review`` (with ``match_confidence='new'`` and an audit
+    history entry) so reviewers can re-evaluate them.
+    """
+    started_txn = False
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+        started_txn = True
     try:
+        src = get_source(conn, source_id)
+        if not src:
+            if started_txn:
+                conn.rollback()
+            return False, "Source not found."
+        if not src.get("is_custom"):
+            if started_txn:
+                conn.rollback()
+            return False, "Built-in registry sources cannot be deleted; disable the source instead."
+
+        ts = now_iso()
+        affected = conn.execute(
+            """SELECT id, review_status, match_confidence, matched_entity_id
+               FROM discovery_candidates
+               WHERE source_id != ?
+                 AND duplicate_of IN (SELECT id FROM discovery_candidates WHERE source_id=?)""",
+            (source_id, source_id),
+        ).fetchall()
+        for row in affected:
+            cid = int(row["id"])
+            old_status = row["review_status"]
+            has_entity = bool(row["matched_entity_id"])
+            if old_status == "duplicate" and not has_entity:
+                conn.execute(
+                    """UPDATE discovery_candidates
+                       SET duplicate_of=NULL, review_status='needs_review', match_confidence='new',
+                           match_reason=?, updated_at=?
+                       WHERE id=?""",
+                    ("Prior duplicate target source was removed; re-review required.", ts, cid),
+                )
+                conn.execute(
+                    """INSERT INTO discovery_review_history(candidate_id, action, old_status, new_status, note, reviewer, at)
+                       VALUES (?, 'recheck', ?, 'needs_review', ?, 'system', ?)""",
+                    (cid, old_status, f"Reopened: duplicate target custom source '{source_id}' was deleted.", ts),
+                )
+            elif not has_entity and row["match_confidence"] in ("possible", "confident"):
+                conn.execute(
+                    """UPDATE discovery_candidates
+                       SET duplicate_of=NULL, match_confidence='new', match_reason=?, updated_at=?
+                       WHERE id=?""",
+                    ("Prior duplicate target source was removed; re-review required.", ts, cid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE discovery_candidates SET duplicate_of=NULL, updated_at=? WHERE id=?",
+                    (ts, cid),
+                )
+
         conn.execute(
             "DELETE FROM discovery_claims WHERE candidate_id IN "
             "(SELECT id FROM discovery_candidates WHERE source_id=?)",
@@ -272,19 +326,15 @@ def delete_custom_source(conn: sqlite3.Connection, source_id: str) -> tuple[bool
             "(SELECT id FROM discovery_candidates WHERE source_id=?)",
             (source_id,),
         )
-        # Clear cross-source duplicate_of pointers referencing rows about to be removed.
-        conn.execute(
-            "UPDATE discovery_candidates SET duplicate_of=NULL WHERE duplicate_of IN "
-            "(SELECT id FROM discovery_candidates WHERE source_id=?)",
-            (source_id,),
-        )
         conn.execute("DELETE FROM discovery_candidates WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_source_documents WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_runs WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM discovery_sources WHERE id=? AND is_custom=1", (source_id,))
-        conn.commit()
+        if started_txn:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if started_txn:
+            conn.rollback()
         raise
     return True, f"Deleted custom source '{source_id}'."
 

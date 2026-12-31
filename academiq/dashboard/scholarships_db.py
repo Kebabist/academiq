@@ -946,13 +946,13 @@ def update_deadline(deadline_id: int, data: dict[str, Any], *, scholarship_id: s
 
 def delete_deadline(deadline_id: int) -> bool:
     with _conn() as conn:
-        old = conn.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
-        if not old:
-            return False
-        old = dict(old)
-        if not old.get("scholarship_id"):
-            raise ValidationError("Only scholarship deadlines can be deleted here.")
         with db.transaction(conn) as t:
+            old = t.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
+            if not old:
+                return False
+            old = dict(old)
+            if not old.get("scholarship_id"):
+                raise ValidationError("Only scholarship deadlines can be deleted here.")
             t.execute("DELETE FROM program_deadlines WHERE id = ?", (deadline_id,))
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",
                       (_now(), old["scholarship_id"]))
@@ -973,17 +973,17 @@ def add_document(scholarship_id: str, data: dict[str, Any]) -> int:
         raise ValidationError(f"Invalid submission status: {sub_status!r}.")
     now = _now()
     with _conn() as conn:
-        if not conn.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
-            raise ValidationError("Scholarship not found.")
-        exists = conn.execute(
-            "SELECT 1 FROM scholarship_documents WHERE scholarship_id = ? AND lower(name) = lower(?)",
-            (scholarship_id, name)).fetchone()
-        if exists:
-            raise ValidationError(f"Document {name!r} already exists for this scholarship.")
-        order = conn.execute(
-            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM scholarship_documents WHERE scholarship_id = ?",
-            (scholarship_id,)).fetchone()[0]
         with db.transaction(conn) as t:
+            if not t.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
+                raise ValidationError("Scholarship not found.")
+            exists = t.execute(
+                "SELECT 1 FROM scholarship_documents WHERE scholarship_id = ? AND lower(name) = lower(?)",
+                (scholarship_id, name)).fetchone()
+            if exists:
+                raise ValidationError(f"Document {name!r} already exists for this scholarship.")
+            order = t.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM scholarship_documents WHERE scholarship_id = ?",
+                (scholarship_id,)).fetchone()[0]
             cur = t.execute(
                 """INSERT INTO scholarship_documents
                    (scholarship_id, name, doc_type, notes, completed, submission_status,

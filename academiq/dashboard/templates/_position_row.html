@@ -1,5 +1,5 @@
 {% from "_macros.html" import rec_badge, icon with context %}
-<tr id="pos-row-{{ p.id }}" class="border-b border-line hover:bg-surface2/50 align-top
+<tr id="pos-row-{{ p.id|dom_id }}" class="border-b border-line hover:bg-surface2/50 align-top
  {{ 'opacity-50' if p.application_status in ('rejected', 'withdrawn', 'not_interested') }}">
  <td class="px-4 py-2.5 max-w-[20rem]">
  {% set _pos_href = p.source_url|safe_href %}
@@ -44,7 +44,7 @@
  <select name="application_status" aria-label="Application status"
  class="max-w-[11rem] text-xs rounded-md border border-line bg-surface px-1.5 py-1
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40"
- hx-post="/position/{{ p.id }}/application-status" hx-target="#pos-row-{{ p.id }}" hx-swap="outerHTML">
+ hx-post="/position/{{ p.id|path_seg }}/application-status" hx-target="#pos-row-{{ p.id|dom_id }}" hx-swap="outerHTML">
  {% for s in APPLICATION_STATUS_TAXONOMY %}
  <option value="{{ s }}" {{ 'selected' if p.application_status == s }}>{{ APPLICATION_STATUS_LABELS.get(s, s) }}</option>
  {% endfor %}

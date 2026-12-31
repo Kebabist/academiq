@@ -6,6 +6,7 @@ through dashboard.db; no ORM.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import math
 import re
@@ -372,7 +373,14 @@ def _path_seg(value: object) -> str:
     return quote("" if value is None else str(value), safe="")
 
 
+def _dom_id(value: object) -> str:
+    """Return a stable HTML5/CSS-safe identifier token for arbitrary DB keys."""
+    raw = "" if value is None else str(value)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 templates.env.filters["path_seg"] = _path_seg
+templates.env.filters["dom_id"] = _dom_id
 templates.env.globals["today"] = date.today().isoformat()
 templates.env.globals["STATUS_TAXONOMY"] = STATUS_TAXONOMY
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
@@ -1037,6 +1045,7 @@ def positions_page(request: Request):
                                        "options": options, "qp": qp})
 
 
+# Single-segment path routes cannot carry literal or percent-encoded '/' in Starlette 1.11.2.
 @app.post("/position/{position_id}/application-status")
 def position_application_status(request: Request, position_id: str,
                                 application_status: str = Form(...)):
@@ -1052,26 +1061,39 @@ def position_application_status(request: Request, position_id: str,
 
 # --- Shortlist ------------------------------------------------------------------
 
+_VALID_SHORTLIST_TRACKS = ("both", "phd", "masters")
+
+
+def _validated_shortlist_track(track: str | None) -> str:
+    raw = (track or "").strip()
+    if raw == "":
+        return "both"
+    if raw not in _VALID_SHORTLIST_TRACKS:
+        raise HTTPException(status_code=400, detail="Invalid track")
+    return raw
+
 
 @app.get("/shortlist", response_class=HTMLResponse)
 def shortlist_page(request: Request, track: str = "both", min_score: int = 7):
-    rows = db.retry_once_on_lock(db.get_shortlist, track=track, min_score=min_score,
+    clean_track = _validated_shortlist_track(track)
+    rows = db.retry_once_on_lock(db.get_shortlist, track=clean_track, min_score=min_score,
                                  include_hidden=_include_hidden(request))
     return templates.TemplateResponse(request, "shortlist.html",
-                                      {"rows": rows, "track": track, "min_score": min_score})
+                                      {"rows": rows, "track": clean_track, "min_score": min_score})
 
 
 @app.post("/professor/{professor_id}/mark-contacted")
 def mark_contacted(request: Request, professor_id: str,
                    track: str = Form("both"), min_score: int = Form(7)):
+    clean_track = _validated_shortlist_track(track)
     try:
         db.change_professor_status(professor_id, "contacted")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid status")
-    rows = db.retry_once_on_lock(db.get_shortlist, track=track, min_score=min_score,
+    rows = db.retry_once_on_lock(db.get_shortlist, track=clean_track, min_score=min_score,
                                  include_hidden=_include_hidden(request))
     return templates.TemplateResponse(request, "_shortlist_table.html",
-                                      {"rows": rows, "track": track, "min_score": min_score})
+                                      {"rows": rows, "track": clean_track, "min_score": min_score})
 
 
 # --- Pipeline stats --------------------------------------------------------------
@@ -1489,9 +1511,11 @@ async def scholarship_deadline_update(request: Request, deadline_id: int):
         "deadline_type", "deadline_date", "deadline_time", "deadline_timezone",
         "cycle_label", "description", "source_url", "deadline_date_confidence")}
     try:
-        sdb.update_deadline(deadline_id, data, scholarship_id=sid)
+        updated = sdb.update_deadline(deadline_id, data, scholarship_id=sid)
     except sdb.ValidationError as exc:
         return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Scholarship deadline not found")
     return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
@@ -1502,9 +1526,11 @@ def scholarship_deadline_delete(request: Request, deadline_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Scholarship deadline not found")
     try:
-        sdb.delete_deadline(deadline_id)
+        deleted = sdb.delete_deadline(deadline_id)
     except sdb.ValidationError as exc:
         return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Scholarship deadline not found")
     return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
