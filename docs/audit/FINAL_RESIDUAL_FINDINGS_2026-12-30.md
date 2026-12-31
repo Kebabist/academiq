@@ -56,3 +56,14 @@ Every targeted residual P1/P2/polish finding was closed, independently reviewed,
 - **Operational DBs untouched:** Neither operational SQLite database was opened or modified (file sizes and UTC modification timestamps unchanged).
 - **Unexecuted / unavailable:** Remote GitHub Actions CI, `ACADEMIQ_LIVE_SMOKE=1`, live Gmail OAuth/API calls, `uv`, `mypy`, `pyright`, `bandit`, `vulture`, `pip-audit`, `safety`, `pytest`, `pip` in the Py 3.11 venv, and `setuptools` in the Py 3.12 venv.
 - **Stale editable `dist-info`:** The isolated Py 3.12 venv's `dist-info` still predates `03aa460` (`google-auth-oauthlib>=1.0` is present in `pyproject.toml`).
+
+## 5. Addendum (2026-12-31) — Precision Corrections & Follow-Up Remediation
+
+Historical sections 1–4 above are preserved as recorded on `2026-12-30`. Subsequent independent release-gate verification (`2026-12-31`) identified precision gaps and residual items, addressed in `4a7eb4d..84cc8ce` (see `docs/audit/FINAL_RELEASE_REMEDIATION_2026-12-31.md`):
+
+- **P1-15 note:** `_position_row.html` (`p.id`) and `shortlist.html` (`track`) were still unencoded on `2484a8e`; closed in `e357005` (`dom_id` + `path_seg` + `_validated_shortlist_track()`).
+- **HTTP 500 handler note:** On `2484a8e`, non-HTMX `POST` (`Accept: text/html`) and `HEAD` returned `JSONResponse`, and `bool(hx-request)` treated `"false"` as true; closed in `6745359` and `84cc8ce`.
+- **CSRankings note:** On `2484a8e`, `refresh_cache()` buffered up to 50 MiB in a `bytearray` (~100 MiB peak RAM) and omitted `trust_env=False`; switched to direct disk streaming with `trust_env=False`, header validation, and truncation checks in `6745359` and `84cc8ce`.
+- **`export_all()` note:** On `2484a8e`, `default_export_dir()` had 1-second resolution without locking, `export_manifest.json` omitted `"manifest"` on disk, and incomplete rollback preserved `rollback_dir` silently; closed in `4a7eb4d` and `84cc8ce`.
+- **Historical `P3-05` note:** Earlier `FULL_STACK_AUDIT_REMEDIATION_2026-12-30.md` claimed `|local_ts` across discovery/detail views; raw UTC timestamps remain in several secondary fields (`discovery.html:99`, `discovery_candidate.html:28,88,147`, `discovery_sources.html:100,101,133`, `country.html:44`, `scholarship_detail.html:49,356,357`) and are tracked as deferred P3 polish.
+- **Branch-protection gate note:** Deleting `.github/workflows/tailwind.yml` in `8a18696` conflicted with `main`'s required `"tailwind"` status-check context; restored with SHA pinning and minimal permissions in `ba95351`.

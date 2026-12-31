@@ -177,6 +177,40 @@ Residual findings closure pass (December 30, 2026, `62f2e5e`..`d9973a8`):
   Full offline suites passed on Python `3.12.10` (`Ran 355 tests in 161.100s`,
   `OK (skipped=13)`) and Python `3.11.15` (`Ran 355 tests in 172.598s`,
   `OK (skipped=13)`). Chrome CDP (`21` screenshots, `375`/`768`/`1280`/`1440`,
-  light and dark) exited `0` with zero overflows, zero console errors, zero
+  light and dark; executed on `fd15464`, differing from `d9973a8` only by a
+  test `Path` import) exited `0` with zero overflows, zero console errors, zero
   hidden-banner leaks, and Select All clearing immediately on uncheck. See
   `docs/audit/FINAL_RESIDUAL_FINDINGS_2026-12-30.md`.
+
+Final release remediation and supply-chain hardening pass (December 31, 2026,
+`4a7eb4d`..`84cc8ce`):
+
+- **Commit `ba95351` (intermediate, superseded by `84cc8ce`):** Ruff (`0.17.8`),
+  `compileall -q -f`, `git diff --check 7d2d21d..ba95351`, Python `3.12`
+  `pip check`, and Tailwind CSS `3.4.17` rebuild (`1237ms`, `25548` bytes,
+  identical SHA-256 `9E5FFCFCA67AA7E10D68ACE66895E2ADDF3E0EAB00B3B11B7DCCF19183359652`)
+  all exited `0`. Full offline suites passed on Python `3.12.10`
+  (`Ran 373 tests in 261.543s`, `OK (skipped=14)`) and Python `3.11.15`
+  (`Ran 373 tests in 261.474s`, `OK (skipped=14)`).
+- **Commit `84cc8ce` (final code SHA after independent-review fixes):** Ruff
+  (`0.17.8`), `compileall -q -f academiq tests scripts`,
+  `git diff --check 7d2d21d..84cc8ce`, Python `3.12` `pip check`, and Tailwind
+  CSS `3.4.17` rebuild (`1843ms`, `25548` bytes, identical SHA-256
+  `9E5FFCFCA67AA7E10D68ACE66895E2ADDF3E0EAB00B3B11B7DCCF19183359652`) all exited
+  `0`. Full offline suites passed on Python `3.12.10`
+  (`Ran 375 tests in 314.985s`, `OK (skipped=14)`) and Python `3.11.15`
+  (`Ran 375 tests in 314.022s`, `OK (skipped=14)`), with `361` passed, `0`
+  failed, and `0` errors on each version. Live headless Chrome CDP verification
+  (`21` screenshots across `375`/`768`/`1280`/`1440`, light and dark) exited
+  `0` with zero overflows, zero console errors, zero hidden-banner leaks, and
+  visual confirmation that `/positions` at `1280x800` fits the `Applied`
+  dropdown chevron with no inner horizontal scrollbar.
+- **Skips (`14` total, not passes):** `11` opt-in `ACADEMIQ_LIVE_SMOKE=1`
+  tests in `tests/test_live_smoke.py` and `3` Windows OS-policy symlink tests
+  (`2` in `tests/test_phase3_2_gate_a.py`, `1` in
+  `tests/test_release_remediation_2026_12_31.py`).
+- **Not executed / unavailable:** Remote GitHub Actions CI (branch unpushed),
+  `ACADEMIQ_LIVE_SMOKE=1`, live Gmail OAuth/API calls, `mypy`, `pyright`,
+  `bandit`, `vulture`, `pip-audit`, `safety`, `uv`, `gitleaks`, `pip` in the
+  isolated Python `3.11` venv, and `setuptools` in the isolated Python `3.12`
+  venv. See `docs/audit/FINAL_RELEASE_REMEDIATION_2026-12-31.md`.
