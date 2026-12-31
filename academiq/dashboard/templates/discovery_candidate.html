@@ -18,7 +18,7 @@
  <div class="lg:col-span-2 space-y-4">
  <div class="bg-surface border border-line rounded-xl p-4 text-sm space-y-2">
  <div><span class="text-muted">Source:</span> {{ c.source_id }} - <span class="text-muted">{{ c.source.organization if c.source else '' }}</span>{% if c.source and c.source.website %}{% set _sw = c.source.website|safe_href %}{% if _sw %} · <a class="text-accent hover:underline" href="{{ _sw }}" target="_blank" rel="noopener noreferrer">source site</a>{% endif %}{% endif %}</div>
- <div><span class="text-muted">Discovered:</span> {{ c.first_seen_at or c.discovered_at }} &middot; <span class="text-muted">Last seen:</span> {{ c.last_seen_at or c.updated_at }} &middot; <span class="text-muted">External ID:</span> <span class="font-mono text-xs">{{ c.external_id }}</span></div>
+ <div><span class="text-muted">Discovered:</span> {{ (c.first_seen_at or c.discovered_at)|local_ts }} &middot; <span class="text-muted">Last seen:</span> {{ (c.last_seen_at or c.updated_at)|local_ts }} &middot; <span class="text-muted">External ID:</span> <span class="font-mono text-xs">{{ c.external_id or '-' }}</span></div>
  {% set opp = c.opportunity_status or (c.relevance or {}).opportunity_status or 'undated' %}
  <div><span class="text-muted">Cycle status:</span> <span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok' if opp == 'open' else ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger' if opp == 'expired' else ('bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if opp == 'upcoming' else 'bg-surface2 text-muted')) }}">{{ opportunity_labels.get(opp, opp) }}</span>{% if c.deadline_date %} &middot; <span class="text-muted">Deadline (unconfirmed):</span> <span class="font-mono text-xs">{{ c.deadline_date }}</span>{% endif %}{% if (c.relevance or {}).opportunity_status_reason %} <span class="text-xs text-muted">({{ (c.relevance or {}).opportunity_status_reason }})</span>{% endif %}</div>
  <div><span class="text-muted">Official / source URL:</span> {% set _curl = c.url|safe_href %}{% if _curl %}<a class="text-accent hover:underline break-all" href="{{ _curl }}" target="_blank" rel="noopener noreferrer">{{ c.url }}</a>{% else %}-{% endif %}</div>
@@ -79,8 +79,9 @@
  {% if c.matched_entity_id %}<div><span class="text-muted">Existing record:</span> {{ c.matched_entity_type }}: <span class="font-mono text-xs">{{ c.matched_entity_id }}</span></div>{% endif %}
  {% if c.duplicate_of %}<div><span class="text-muted">Duplicate of candidate:</span> <a class="text-accent hover:underline" href="/discovery/candidate/{{ c.duplicate_of }}">#{{ c.duplicate_of }}</a></div>{% endif %}
  <div class="text-xs text-muted">{{ c.match_reason }}</div>
- {% if c.matched_entity_type == 'professor' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/professor/{{ c.matched_entity_id|urlencode }}">Open existing professor page</a>{% endif %}
- {% if c.matched_entity_type == 'scholarship' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/scholarships/{{ c.matched_entity_id|urlencode }}">Open existing scholarship</a>{% endif %}
+ {% if c.matched_entity_type == 'professor' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/professor/{{ c.matched_entity_id|path_seg }}">Open existing professor page</a>{% endif %}
+ {% if c.matched_entity_type == 'scholarship' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/scholarships/{{ c.matched_entity_id|path_seg }}">Open existing scholarship</a>{% endif %}
+ {% if c.matched_entity_type == 'internship' and c.matched_entity_id %}<a class="text-accent hover:underline text-xs" href="/internships/{{ c.matched_entity_id|path_seg }}">Open existing internship</a>{% endif %}
  </div>
  {% endif %}
  {% if c.promoted_entity_id %}<div class="mt-3 rounded-lg border border-[rgb(var(--pd-ok)/0.4)] bg-[rgb(var(--pd-ok)/0.1)] p-2 text-sm"><span class="text-muted">Promoted / linked record:</span> <span class="font-mono">{{ c.promoted_entity_id }}</span></div>{% endif %}
@@ -103,19 +104,23 @@
  <button type="submit" class="pd-btn w-full">Merge with existing entity</button>
  </form>
  <div class="flex flex-wrap gap-2 border-t border-line pt-3">
- {% for act, label in [('reject','Reject'),('request_evidence','Request evidence'),('defer','Defer'),('recheck','Recheck source'),('mark_duplicate','Mark duplicate')] %}
+ {% for act, label in [('reject','Reject'),('request_evidence','Request evidence'),('defer','Defer'),('recheck','Recheck source')] %}
  <form method="post" action="/discovery/candidate/{{ c.id }}/action">
  <input type="hidden" name="action" value="{{ act }}">
- {% if act == 'mark_duplicate' and c.duplicate_of %}<input type="hidden" name="duplicate_of" value="{{ c.duplicate_of }}">{% endif %}
  <button type="submit" class="pd-btn pd-btn-sm">{{ label }}</button>
  </form>
  {% endfor %}
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action" class="flex items-center gap-1.5 w-full pt-1">
+ <input type="hidden" name="action" value="mark_duplicate">
+ <input name="duplicate_of" type="number" min="1" aria-label="Duplicate of candidate ID" value="{{ c.duplicate_of or '' }}" placeholder="Dup of #" class="w-24 h-8 px-2 rounded-lg bg-surface2/50 border border-line text-xs">
+ <button type="submit" class="pd-btn pd-btn-sm">Mark duplicate</button>
+ </form>
  </div>
  </div>
 
  <div class="bg-surface border border-line rounded-xl p-4">
  <h2 class="font-semibold mb-2">Edit extracted information</h2>
- <form method="post" action="/discovery/candidate/{{ c.id }}/action" class="space-y-2 text-sm">
+ <form method="post" action="/discovery/candidate/{{ c.id }}/action" data-dirty-guard class="space-y-2 text-sm">
  <input type="hidden" name="action" value="edit">
  <label class="block text-xs text-muted">Name<input name="name" value="{{ c.name or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
  <label class="block text-xs text-muted">University / organization<input name="university" value="{{ c.university or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
@@ -126,7 +131,7 @@
  </select>
  </label>
  <label class="block text-xs text-muted">Country<input name="country" value="{{ c.country or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
- <label class="block text-xs text-muted">URL<input name="url" value="{{ c.url or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
+ <label class="block text-xs text-muted">URL<input name="url" type="url" value="{{ c.url or '' }}" class="mt-1 w-full h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm"></label>
  <label class="block text-xs text-muted">Summary<textarea name="summary" rows="3" class="mt-1 w-full px-3 py-2 rounded-lg bg-surface2/50 border border-line text-sm">{{ c.summary or '' }}</textarea></label>
  <label class="block text-xs text-muted">Notes<textarea name="notes" rows="2" class="mt-1 w-full px-3 py-2 rounded-lg bg-surface2/50 border border-line text-sm">{{ c.notes or '' }}</textarea></label>
  <button type="submit" class="pd-btn">Save edits</button>

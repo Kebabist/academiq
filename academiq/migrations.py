@@ -557,6 +557,21 @@ def _rebuild_table(
         raise MigrationError(f"Failed rebuilding table '{table}': {exc}") from exc
 
 
+def _safe_create_index(conn: sqlite3.Connection, stmt: str) -> None:
+    """Create an index only if its target table and all simple indexed columns exist."""
+    match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]+)\)", stmt, re.I)
+    if match:
+        tbl, cols_raw = match.group(1), match.group(2)
+        if not _table_exists(conn, tbl):
+            return
+        existing = {r[1].lower() for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        for part in cols_raw.split(","):
+            token = part.strip().split()[0].strip('"`[]').lower()
+            if token and re.fullmatch(r"[a-z_][a-z0-9_]*", token) and token not in existing:
+                return
+    conn.execute(stmt)
+
+
 def _foreign_keys_schema(conn: sqlite3.Connection) -> None:
     """Add missing foreign keys with cascades/set-null by rebuilding tables."""
     _require_tables(conn, "scholarships", "program_deadlines", "university_programs")
@@ -566,19 +581,20 @@ def _foreign_keys_schema(conn: sqlite3.Connection) -> None:
         _rebuild_table(conn, "scholarships")
         rebuilt = True
     deadline_fks = (
-        ("university_program_id", "university_programs", "CASCADE"),
+        ("university_program_id", "university_programs", "SET NULL"),
         ("scholarship_id", "scholarships", "CASCADE"),
     )
-    if any(not _has_fk(conn, "program_deadlines", col, ref, action)
-           for col, ref, action in deadline_fks):
+    prog_col_notnull = any(
+        r[1] == "university_program_id" and r[3] == 1
+        for r in conn.execute("PRAGMA table_info(program_deadlines)").fetchall()
+    )
+    if prog_col_notnull or any(not _has_fk(conn, "program_deadlines", col, ref, action)
+                               for col, ref, action in deadline_fks):
         _rebuild_table(conn, "program_deadlines")
         rebuilt = True
     if rebuilt:
         for stmt in schema.INDEXES:
-            match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", stmt, re.I)
-            if match and not _table_exists(conn, match.group(1)):
-                continue
-            conn.execute(stmt)
+            _safe_create_index(conn, stmt)
 
 
 _RELIABLE_DISCOVERY_SOURCES = (
@@ -607,6 +623,23 @@ def _discovery_constraints(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
+def _performance_indexes(conn: sqlite3.Connection) -> None:
+    """Create missing query-path indexes idempotently when target tables exist."""
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_professors_country ON professors(location_country)",
+        "CREATE INDEX IF NOT EXISTS idx_program_deadlines_date ON program_deadlines(deadline_date)",
+        "CREATE INDEX IF NOT EXISTS idx_scholarships_archived_prog ON scholarships(archived, university_program_id)",
+        "CREATE INDEX IF NOT EXISTS idx_applications_prog_sch ON applications(program_id, scholarship_id)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_country ON discovery_candidates(country)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_dup_of ON discovery_candidates(duplicate_of)",
+        "CREATE INDEX IF NOT EXISTS idx_disc_candidates_run_id ON discovery_candidates(run_id)",
+    ):
+        match = re.search(r"\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", stmt, re.I)
+        if match and not _table_exists(conn, match.group(1)):
+            continue
+        conn.execute(stmt)
+
+
 # Each step has a version number. A step reruns when the database records
 # a lower version for that step name, so partial or older states self-heal.
 STEPS = [
@@ -615,9 +648,10 @@ STEPS = [
     ("scholarships-funding-schema", _scholarships_schema, 1),
     ("academic-intelligence-discovery", _discovery_schema, 5),
     ("enable-discovery-sources", _enable_discovery_sources, 2),
-    ("discovery-and-professor-constraints", _discovery_constraints, 3),
-    ("p0-foreign-keys", _foreign_keys_schema, 1),
+    ("discovery-and-professor-constraints", _discovery_constraints, 4),
+    ("p0-foreign-keys", _foreign_keys_schema, 2),
     ("applications-scholarship-link", _applications_scholarship_link, 1),
+    ("performance-indexes", _performance_indexes, 1),
 ]
 
 

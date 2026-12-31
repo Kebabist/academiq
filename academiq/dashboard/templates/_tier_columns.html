@@ -13,7 +13,7 @@
  <div class="p-3 space-y-2 flex-1">
  {% if tiers[t] %}
  {% for u in tiers[t] %}
- <a href="/university/{{ u.normalized_name|urlencode }}"
+ <a href="/university/{{ u.normalized_name|path_seg }}"
  class="block rounded-lg border border-line bg-surface2/50 hover:border-accent/50 transition-colors p-2.5">
  <div class="flex items-center justify-between gap-2">
  <div class="font-medium text-sm truncate" title="{{ u.display_name }}">{{ u.display_name }}</div>

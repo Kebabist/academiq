@@ -1278,7 +1278,7 @@ class OperationsSafetyTests(BaseCase):
                 resp = remote.get(path)
                 self.assertEqual(resp.status_code, 403, path)
                 self.assertEqual(resp.json().get("detail"), "Localhost only")
-            local = TestClient(appmod.app, client=("127.0.0.1", 50002), follow_redirects=False,
+            local = TestClient(appmod.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50002), follow_redirects=False,
                                raise_server_exceptions=False)
             self.assertEqual(local.get("/health").status_code, 200)
         finally:
@@ -2020,7 +2020,7 @@ class SecondPassRegressionTests(BaseCase):
 
 
 class PR5RegressionTests(BaseCase):
-    def _run_scheduler_cli(self, *, apply=False, remove=False, fake_run=None):
+    def _run_scheduler_cli(self, *, apply=False, remove=False, fake_run=None, expect_exit=None):
         import argparse
         import contextlib
         import io
@@ -2035,11 +2035,18 @@ class PR5RegressionTests(BaseCase):
             remove=remove,
         )
         buf = io.StringIO()
+        err_buf = io.StringIO()
         with mock.patch("sys.platform", "win32"), \
              mock.patch("subprocess.run", side_effect=fake_run), \
-             contextlib.redirect_stdout(buf):
-            cli.cmd_discovery(args)
-        return buf.getvalue()
+             contextlib.redirect_stdout(buf), \
+             contextlib.redirect_stderr(err_buf):
+            if expect_exit is None:
+                cli.cmd_discovery(args)
+            else:
+                with self.assertRaises(SystemExit) as cm:
+                    cli.cmd_discovery(args)
+                self.assertEqual(cm.exception.code, expect_exit)
+        return buf.getvalue() + err_buf.getvalue()
 
     def test_windows_scheduler_apply_migrates_legacy_task(self):
         calls = []
@@ -2073,7 +2080,7 @@ class PR5RegressionTests(BaseCase):
             calls.append(cmd)
             raise subprocess.CalledProcessError(1, cmd, stderr="create failed")
 
-        out = self._run_scheduler_cli(apply=True, fake_run=fake_run)
+        out = self._run_scheduler_cli(apply=True, fake_run=fake_run, expect_exit=1)
         self.assertIn("Failed to create task:", out)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:4], ["schtasks", "/Create", "/TN", "Academiq-Discovery"])
@@ -2149,7 +2156,7 @@ class PR5RegressionTests(BaseCase):
         def fake_run(cmd, **kwargs):
             return subprocess.CompletedProcess(cmd, 1, "", "ERROR: Access is denied.")
 
-        out = self._run_scheduler_cli(remove=True, fake_run=fake_run)
+        out = self._run_scheduler_cli(remove=True, fake_run=fake_run, expect_exit=1)
         self.assertIn("Failed to remove task 'Academiq-Discovery': ERROR: Access is denied.", out)
         self.assertIn("Failed to remove task 'ProfDash-Discovery': ERROR: Access is denied.", out)
         self.assertNotIn("No Windows scheduled task found", out)

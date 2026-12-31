@@ -36,7 +36,7 @@
  {% for f in followups %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- <a href="/professor/{{ f.id }}" class="text-sm font-medium hover:text-accent truncate block">{{ f.professor }}</a>
+ <a href="/professor/{{ f.id|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ f.professor }}</a>
  <span class="text-xs text-muted truncate block">{{ f.university }}</span>
  </div>
  <span class="pd-badge pd-badge-danger shrink-0">
@@ -59,7 +59,7 @@
  {% set is_open_type = d.deadline_type in APP_OPEN_TYPES %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- {% if d.university %}<a href="/university/{{ d.university|lower|urlencode }}" class="text-sm font-medium hover:text-accent truncate block">{{ d.university }}</a>{% else %}<span class="text-sm text-muted">University not recorded</span>{% endif %}
+ {% if d.university %}<a href="/university/{{ d.university|lower|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ d.university }}</a>{% else %}<span class="text-sm text-muted">University not recorded</span>{% endif %}
  <span class="text-xs text-muted truncate block">{{ d.track|track_label }} &middot; {{ d.program_name or 'program' }}</span>
  </div>
  <div class="flex items-center gap-2 shrink-0">
@@ -90,10 +90,14 @@
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
  {% if o.kind == 'scholarship' %}
- <a href="/scholarships/{{ o.scholarship_id|urlencode }}" class="text-sm font-medium hover:text-accent truncate block">{{ o.name or 'Scholarship' }}</a>
+ <a href="/scholarships/{{ o.scholarship_id|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ o.name or 'Scholarship' }}</a>
  <span class="text-xs text-muted truncate block">{{ o.university or 'scholarship' }} &middot; {{ o.location_country or '-' }}</span>
  {% else %}
- <a href="/university/{{ o.university|lower|urlencode }}" class="text-sm font-medium hover:text-accent truncate block">{{ o.university }}</a>
+ {% if o.university %}
+ <a href="/university/{{ o.university|lower|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ o.university }}</a>
+ {% else %}
+ <span class="text-sm font-medium text-muted truncate block">University not recorded</span>
+ {% endif %}
  <span class="text-xs text-muted truncate block">{{ o.track|track_label }} &middot; {{ o.program_name or 'program' }}</span>
  {% endif %}
  </div>
@@ -122,7 +126,7 @@
  {% for c in confirmations %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface2/60">
  <div class="min-w-0">
- <a href="/professor/{{ c.professor_id }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
+ <a href="/professor/{{ c.professor_id|path_seg }}" class="text-sm font-medium hover:text-accent truncate block">{{ c.professor }}</a>
  <span class="text-xs text-muted truncate block">{{ c.university }}</span>
  </div>
  <div class="flex items-center gap-2 shrink-0">

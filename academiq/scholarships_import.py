@@ -1082,20 +1082,22 @@ class Importer:
         if not name:
             return False
         rows = conn.execute(
-            "SELECT id, name, completed FROM scholarship_documents WHERE scholarship_id = ?",
+            "SELECT id, name, completed, submission_status FROM scholarship_documents WHERE scholarship_id = ?",
             (sid,)).fetchall()
         for row in rows:
             if _doc_matches(row["name"], name):
                 if update_existing and not manual_edit:
                     old_completed = 1 if row["completed"] else 0
                     new_completed = 1 if completed else 0
+                    cur_sub = _s(row["submission_status"]) or "not_started"
                     if old_completed != new_completed:
+                        new_sub = cur_sub if cur_sub in ("submitted", "waived") else ("ready" if completed else "not_started")
                         conn.execute(
                             """UPDATE scholarship_documents
                                SET completed = ?, completed_at = ?, submission_status = ?, updated_at = ?
                                WHERE id = ?""",
                             (new_completed, self.now if completed else None,
-                             "ready" if completed else "not_started", self.now, row["id"]))
+                             new_sub, self.now, row["id"]))
                         self._log(conn, "scholarship", sid, "document_sync",
                                   field_name=f"document:{row['id']}", old=old_completed,
                                   new=new_completed, summary="Updated completion from DOCUMENT_TRACKER.md")
@@ -1177,6 +1179,8 @@ class Importer:
         for key, value in rec.items():
             if key in ("id", "created_at", "updated_at", "manually_edited", "imported_at", "import_run_id"):
                 continue
+            if _s(value) == "" and _s(existing.get(key)) != "":
+                continue
             if _s(existing.get(key)) != _s(value):
                 changes[key] = value
         if changes and not (set(changes) <= {"access_date", "last_verified_date"}):
@@ -1186,6 +1190,10 @@ class Importer:
             cols = list(changes.keys())
             conn.execute(f"UPDATE internships SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
                          [changes[c] for c in cols] + [iid])
+            for key, value in changes.items():
+                if key not in ("updated_at", "imported_at", "import_run_id"):
+                    self._log(conn, "internship", iid, "import_update", field_name=key,
+                              old=existing.get(key), new=value, summary="Updated from internships CSV")
             self.report["internships"]["updated"] += 1
         else:
             self.report["internships"]["unchanged"] += 1
@@ -1343,11 +1351,12 @@ class Importer:
                 "evidence_confidence": "",
             }
             self._upsert_scholarship(conn, rec)
+            is_manual = bool((conn.execute("SELECT manually_edited FROM scholarships WHERE id=?", (eid,)).fetchone() or [0])[0])
             self._add_funding_if_missing(conn, eid, {
                 "component_type": "other", "description": _s(reason),
                 "amount_text": "", "amount_value": None, "currency": "",
                 "frequency": "unknown", "conditions": "Excluded reason from master record",
-                "guaranteed": 0, "source_field": "excluded_reason"})
+                "guaranteed": 0, "source_field": "excluded_reason"}, manual_edit=is_manual)
 
         # Cross-check the generated master CSV against build_deliverables.py.
         csv_path = self._source("Iranian_Fully_Funded_MSc_Scholarships_2027_Master.csv")
@@ -1470,10 +1479,11 @@ class Importer:
                 self._add_document_if_missing(conn, sid, doc["name"], completed=doc["completed"],
                                               doc_type="tracker", source="DOCUMENT_TRACKER.md",
                                               update_existing=True, manual_edit=is_manual)
-            # Plan documents (add only if not already represented)
+            # Plan documents (add only if not already represented; respect manually_edited)
             for name in plan.get("docs", []):
                 self._add_document_if_missing(conn, sid, name, completed=False,
-                                              doc_type="plan", source=plan.get("filename", ""))
+                                              doc_type="plan", source=plan.get("filename", ""),
+                                              manual_edit=is_manual)
             # Scored professor matches text is linked later in _import_links
 
         if checklist_path:
@@ -1626,7 +1636,8 @@ class Importer:
             elif "/year" in low_pay or "annual" in low_pay:
                 freq = "annual"
             deadline_raw = _s(r.get("Deadline"))
-            dates = _extract_dates(deadline_raw)
+            deadline_for_dates = _HISTORY_PAREN_RE.sub(lambda m: " " * len(m.group(0)), deadline_raw)
+            dates = _extract_dates(deadline_for_dates)
             d0 = dates[0] if dates else {"date": "", "time": "", "timezone": ""}
             extra_deadline_notes: list[str] = []
             for item in dates[1:]:

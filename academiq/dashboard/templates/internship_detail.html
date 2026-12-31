@@ -13,7 +13,7 @@
  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-surface2 text-muted">{{ it.mode or 'on-site' }}</span>
  {% if it.archived %}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[rgb(var(--pd-danger)/0.12)] pd-danger ">Archived</span>{% endif %}
  <span class="flex-1"></span>
- <form method="post" action="/internships/{{ it.id|urlencode }}/archive">
+ <form method="post" action="/internships/{{ it.id|path_seg }}/archive">
  <input type="hidden" name="archived" value="{{ '0' if it.archived else '1' }}">
  <input type="hidden" name="next" value="/internships">
  <button type="submit" class="h-8 px-3 rounded-lg border border-line text-xs hover:border-accent/60">{{ 'Restore internship' if it.archived else 'Archive internship' }}</button>
@@ -22,7 +22,7 @@
 
 {{ alert(error, saved) }}
 
-<form method="post" action="/internships/{{ it.id|urlencode }}/update" class="space-y-4 max-w-5xl">
+<form method="post" action="/internships/{{ it.id|path_seg }}/update" data-dirty-guard class="space-y-4 max-w-5xl">
  <input type="hidden" name="version" value="{{ it.version or '' }}">
  {% set v = it %}
  {% include "_internship_fields.html" %}
@@ -47,21 +47,22 @@
  <div><dt class="text-muted">Created at</dt><dd>{{ it.created_at or '-' }}</dd></div>
  <div><dt class="text-muted">Updated at</dt><dd>{{ it.updated_at or '-' }}</dd></div>
  </dl>
- <div class="overflow-x-auto border border-line rounded-lg">
+ <div class="overflow-x-auto border border-line rounded-lg" tabindex="0" role="region" aria-label="Change history, scrollable">
  <table class="w-full text-xs min-w-[42rem]">
+ <caption class="sr-only">Internship change history</caption>
  <thead class="bg-surface2/50 text-muted">
  <tr>
- <th class="text-left px-3 py-2">When (UTC)</th>
- <th class="text-left px-3 py-2">By</th>
- <th class="text-left px-3 py-2">Action</th>
- <th class="text-left px-3 py-2">Field</th>
- <th class="text-left px-3 py-2">Old → new</th>
+ <th scope="col" class="text-left px-3 py-2">When</th>
+ <th scope="col" class="text-left px-3 py-2">By</th>
+ <th scope="col" class="text-left px-3 py-2">Action</th>
+ <th scope="col" class="text-left px-3 py-2">Field</th>
+ <th scope="col" class="text-left px-3 py-2">Old → new</th>
  </tr>
  </thead>
  <tbody>
  {% for h in it.history %}
  <tr class="border-t border-line align-top">
- <td class="px-3 py-1.5 whitespace-nowrap">{{ h.changed_at }}</td>
+ <td class="px-3 py-1.5 whitespace-nowrap tabular-nums">{{ h.changed_at|local_ts }}</td>
  <td class="px-3 py-1.5">{{ h.changed_by }}</td>
  <td class="px-3 py-1.5">{{ h.action }}</td>
  <td class="px-3 py-1.5">{{ h.field_name or '' }}</td>

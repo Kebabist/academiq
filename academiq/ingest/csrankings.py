@@ -20,8 +20,10 @@ import csv
 import datetime as dt
 import hashlib
 import io
+import os
 import re
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 
@@ -57,10 +59,12 @@ ABBREV_INSTITUTIONS = {
 
 
 def cache_dir(explicit: str | None = None) -> Path:
+    import os
     if explicit:
         p = Path(explicit).expanduser().resolve()
     else:
-        base = Path.home() / ".cache" / "academiq" / "csrankings"
+        xdg = os.environ.get("XDG_CACHE_HOME")
+        base = (Path(xdg) if xdg else Path.home() / ".cache") / "academiq" / "csrankings"
         p = base.resolve()
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -86,26 +90,85 @@ def _same_identity(row, name: str, affiliation: str) -> bool:
             and norm_name(row["university"] or "") == norm_name(affiliation))
 
 
+_MAX_CSV_BYTES = 50 * 1024 * 1024
+
+
+def _required_csv_headers(fname: str) -> set[str]:
+    if fname == "institutions.csv":
+        return {"institution", "region", "countryabbrv"}
+    if fname == "countries.csv":
+        return {"alpha_2", "name"}
+    if fname == "dblp-aliases.csv":
+        return {"alias", "name"}
+    if fname.startswith("csrankings-") and fname.endswith(".csv"):
+        return {"name", "affiliation"}
+    return set()
+
+
+def _validate_csv_header(path: Path, fname: str) -> None:
+    if path.stat().st_size == 0:
+        raise ValueError(f"{fname} download was empty")
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+    if not header:
+        raise ValueError(f"{fname} missing CSV header row")
+    cols = {col.strip().lstrip("\ufeff") for col in header}
+    missing = _required_csv_headers(fname) - cols
+    if missing:
+        raise ValueError(f"{fname} missing required CSV columns: {', '.join(sorted(missing))}")
+
+
 def refresh_cache(cache: Path, *, client: httpx.Client | None = None,
                   force: bool = False, log=print) -> None:
-    """Download any missing/older-than-a-week dataset files."""
+    """Stream any missing/older-than-a-week dataset files to temp files with byte cap."""
+    cache.mkdir(parents=True, exist_ok=True)
     own_client = client is None
-    client = client or httpx.Client(timeout=60, follow_redirects=True)
+    client_to_close: httpx.Client | None = None
     try:
+        if client is None:
+            client_to_close = httpx.Client(timeout=60, follow_redirects=True, trust_env=False)
+            client = client_to_close
         for fname in NEEDED_FILES:
             dst = cache / fname
             if not force and dst.exists() and (time.time() - dst.stat().st_mtime) < 7 * 86400:
                 continue
             url = f"{BASE_URL}/{fname}"
             log(f"  downloading {fname} ...")
-            r = client.get(url)
-            r.raise_for_status()
-            tmp = dst.with_suffix(".tmp")
-            tmp.write_bytes(r.content)
-            tmp.replace(dst)
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{fname}.", suffix=".tmp", dir=str(cache))
+            tmp = Path(tmp_name)
+            try:
+                written = 0
+                with client.stream("GET", url) as r:
+                    r.raise_for_status()
+                    with os.fdopen(fd, "wb") as f:
+                        fd = -1
+                        for chunk in r.iter_bytes():
+                            written += len(chunk)
+                            if written > _MAX_CSV_BYTES:
+                                raise ValueError(f"{fname} exceeded {_MAX_CSV_BYTES} byte safety cap")
+                            f.write(chunk)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    content_encoding = (r.headers.get("content-encoding") or "").strip().lower()
+                    content_length = (r.headers.get("content-length") or "").strip()
+                    if content_encoding in ("", "identity") and content_length.isascii() and content_length.isdigit():
+                        expected = int(content_length)
+                        if written < expected:
+                            raise ValueError(f"{fname} response truncated ({written} of {expected} bytes)")
+                _validate_csv_header(tmp, fname)
+                tmp.replace(dst)
+            except BaseException:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                tmp.unlink(missing_ok=True)
+                raise
     finally:
-        if own_client:
-            client.close()
+        if own_client and client_to_close is not None:
+            client_to_close.close()
 
 
 def load_datasets(cache: Path) -> tuple[dict[str, dict], dict[str, str], list[dict]]:

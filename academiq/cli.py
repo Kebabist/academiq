@@ -27,7 +27,12 @@ def _db_arg(args) -> Path:
 
 
 def cmd_init(args):
-    db_path = paths.suggest_db(create_parent=True)
+    explicit_db = getattr(args, "db", None)
+    if explicit_db:
+        db_path = Path(explicit_db).expanduser().resolve()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        db_path = paths.suggest_db(create_parent=True)
     if db_path.exists() and not args.force:
         print(f"Database already exists at {db_path} (use --force to re-init schema).")
     else:
@@ -44,7 +49,7 @@ def cmd_init(args):
     if not profile_path.exists():
         example = Path(__file__).resolve().parent / "profiles" / "example.toml"
         try:
-            profile_path.write_text(example.read_text())
+            profile_path.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
             print(f"Copied starter profile: {profile_path}")
         except OSError:
             print("Could not copy example profile (installed as wheel?). "
@@ -68,7 +73,11 @@ def cmd_demo(args):
     db_path = _db_arg(args)
     if args.reset:
         from .demo import reset_db
-        reset_db(db_path)
+        try:
+            reset_db(db_path, force=bool(getattr(args, "yes", False)))
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            sys.exit(2)
         print("Demo database wiped.")
         return
     from .demo import seed_demo
@@ -106,6 +115,13 @@ def cmd_serve(args):
     except Exception as exc:
         print(f"Migration failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
+    if args.host not in ("127.0.0.1", "::1", "localhost"):
+        print(
+            f"warning: --host {args.host!r} is non-loopback. The dashboard has no "
+            "built-in auth and rejects non-loopback clients and Host headers with HTTP 403. "
+            "Bind 127.0.0.1 and use an authenticated tunnel or reverse proxy if remote access is required.",
+            file=sys.stderr,
+        )
     url = f"http://{args.host}:{args.port}"
     print(f"academiq serving at {url}  (Ctrl+C to stop)")
     if not args.no_open:
@@ -127,8 +143,23 @@ def cmd_worker_tasks(args):
 
 
 def cmd_worker_gmail(args):
+    from .gmail.client import GmailUnavailable
     from .workers import gmail_scan
-    gmail_scan.main(db_path=_db_arg(args), profile=load_profile())
+    db_path = _db_arg(args)
+    if getattr(args, "status", False):
+        gmail_scan.show_status(db_path)
+        return
+    try:
+        ok = gmail_scan.scan(
+            dry_run=bool(getattr(args, "dry_run", False)),
+            profile=load_profile(),
+            db_path=db_path,
+        )
+    except GmailUnavailable as exc:
+        print(f"Gmail unavailable: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    if not ok:
+        sys.exit(1)
 
 
 def cmd_setup_gmail(args):
@@ -163,33 +194,14 @@ def cmd_digest(args):
                                        strong=strong, moderate=moderate)
     for pid, text in results.items():
         if out_dir:
+            import re
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{pid}.digest").write_text(text)
-            print(f"wrote {out_dir}/{pid}.digest")
+            safe_pid = re.sub(r"[^A-Za-z0-9._-]+", "_", pid).strip("._") or "unknown"
+            (out_dir / f"{safe_pid}.digest").write_text(text, encoding="utf-8")
+            print(f"wrote {out_dir}/{safe_pid}.digest")
         else:
             print(text)
             print("=" * 72)
-
-
-JUDGMENT_TEMPLATE = {
-    "professor_id": "<paste professor id here>",
-    "fit_tier": "Strong|Moderate|Lower|Drop",
-    "phd_recommendation": "MUST APPLY|GOOD FIT|MEDIUM FIT|BACKUP / LOW FIT|DO NOT APPLY",
-    "final_score_phd": 7,
-    "phd_why": ">20 chars explaining the call, citing fetched facts",
-    "phd_funding_confidence": "likely|confirmed|uncertain|unknown",
-    "masters_recommendation": None,
-    "final_score_masters": None,
-    "masters_why": None,
-    "masters_funding_confidence": None,
-    "evidence": [
-        {"field_name": "research_fit",
-         "claim": "what you concluded",
-         "source_type": "dblp|web|email",
-         "source_url": "https://...",
-         "quote": "verbatim quote from the source"} ,
-    ],
-}
 
 
 def cmd_apply(args):
@@ -515,13 +527,18 @@ def cmd_discovery(args):
         if args.interval:
             import time
             iterations = args.iterations or 1
+            any_failed = False
             for i in range(max(1, iterations)):
                 print(f"scheduled collection pass {i + 1}/{iterations}")
                 result = dservice.run_sources(db_path, due=True, limit=args.limit,
                                               tracks=getattr(args, "track", None), trigger="scheduled")
                 print(f"Completed: {result['completed']} | With errors: {result.get('completed_with_errors', 0)} | Failed: {result['failed']} | Skipped: {result['skipped']}")
+                if result["failed"] > 0:
+                    any_failed = True
                 if i + 1 < iterations:
                     time.sleep(max(1, args.interval))
+            if any_failed:
+                sys.exit(1)
         else:
             print("Scheduled collection: run `academiq discovery run --due` or `academiq discovery schedule --run-once`,")
             print("or run `academiq discovery schedule --interval 3600 --iterations 24` for a local loop.")
@@ -632,7 +649,8 @@ def cmd_discovery(args):
                     )
                     print(f"Created/updated Windows scheduled task '{task_name}'.")
                 except Exception as exc:
-                    print(f"Failed to create task: {exc}")
+                    print(f"Failed to create task: {exc}", file=sys.stderr)
+                    sys.exit(1)
                 else:
                     for legacy_name in _LEGACY_DISCOVERY_TASK_NAMES:
                         status, detail = _delete_windows_task(legacy_name, subprocess)
@@ -666,6 +684,8 @@ def cmd_discovery(args):
                 if not removed_any and not had_error:
                     names = ", ".join(f"'{n}'" for n in (task_name, *_LEGACY_DISCOVERY_TASK_NAMES))
                     print(f"No Windows scheduled task found ({names}).")
+                if had_error:
+                    sys.exit(1)
             else:
                 print("--remove is only supported on Windows.")
         return
@@ -696,10 +716,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="create DB + profile in this directory")
     p_init.add_argument("--demo", action="store_true", help="also seed demo data")
     p_init.add_argument("--force", action="store_true", help="(re)create schema even if DB exists")
+    p_init.add_argument("--db", help="path to academiq.sqlite")
     p_init.set_defaults(fn=cmd_init)
 
     p_demo = sub.add_parser("demo", help="seed/reset demo data")
     p_demo.add_argument("--reset", action="store_true", help="wipe the database instead")
+    p_demo.add_argument("--yes", action="store_true", help="confirm reset on a database not marked as demo (saves .pre-reset copy)")
     p_demo.add_argument("--db", help="path to academiq.sqlite")
     p_demo.set_defaults(fn=cmd_demo)
 
@@ -731,6 +753,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tasks.set_defaults(fn=cmd_worker_tasks)
     p_mail = w_sub.add_parser("gmail-scan", help="scan Gmail replies -> confirmations queue")
     p_mail.add_argument("--dry-run", action="store_true")
+    p_mail.add_argument("--status", action="store_true", help="show scan status")
     p_mail.add_argument("--db", help="path to academiq.sqlite")
     p_mail.set_defaults(fn=cmd_worker_gmail)
 
@@ -760,8 +783,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bk.add_argument("--encrypt", action="store_true", help="GPG-encrypt the backup (needs ACADEMIQ_BACKUP_PASSPHRASE)")
     p_bk.set_defaults(fn=cmd_backup)
 
-    p_rs = sub.add_parser("restore", help="restore a gzipped database backup")
-    p_rs.add_argument("backup", help="path to .sqlite.gz backup file")
+    p_rs = sub.add_parser("restore", help="restore a gzipped (or GPG-encrypted) database backup")
+    p_rs.add_argument("backup", help="path to .sqlite.gz or .sqlite.gz.gpg backup file")
     p_rs.add_argument("--force", action="store_true", help="overwrite without safety copy")
     p_rs.add_argument("--db", help="path to academiq.sqlite")
     p_rs.set_defaults(fn=cmd_restore)
@@ -787,6 +810,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sce.set_defaults(fn=cmd_scholarships_export)
 
     p_disc = sub.add_parser("discovery", help="Academic Intelligence / Discovery Center")
+    p_disc.add_argument("--db", help="path to academiq.sqlite")
+    p_disc.set_defaults(fn=cmd_discovery)
     d_sub = p_disc.add_subparsers(dest="discovery_cmd")
     p_dr = d_sub.add_parser("run", help="run collection connectors into the staging queue")
     p_dr.add_argument("--source", action="append", help="source id (repeatable; default all enabled)")
@@ -796,14 +821,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_dr.add_argument("--topic", help="optional topic hint")
     p_dr.add_argument("--track", choices=["masters", "phd", "both"], help="degree track filter (default: profile [discovery].tracks or both)")
     p_dr.add_argument("--due", action="store_true", help="only sources due by their schedule")
-    p_dr.add_argument("--db", help="path to academiq.sqlite")
+    p_dr.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_dr.set_defaults(fn=cmd_discovery)
     p_ds = d_sub.add_parser("status", help="discovery stats and recent runs")
-    p_ds.add_argument("--db", help="path to academiq.sqlite")
+    p_ds.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_ds.set_defaults(fn=cmd_discovery)
     p_dsrc = d_sub.add_parser("sources", help="list registered discovery sources")
     p_dsrc.add_argument("--json", action="store_true", help="emit JSON output")
-    p_dsrc.add_argument("--db", help="path to academiq.sqlite")
+    p_dsrc.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_dsrc.set_defaults(fn=cmd_discovery)
     p_dadd = d_sub.add_parser("add-source", help="register a custom official_page or rss_feed source")
     p_dadd.add_argument("--id", required=True, help="stable source id (lowercase a-z, 0-9, -, _)")
@@ -817,11 +842,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dadd.add_argument("--keywords", default="", help="optional comma-separated keyword filter")
     p_dadd.add_argument("--official", action="store_true", help="mark as official institutional source")
     p_dadd.add_argument("--enable", action="store_true", help="enable immediately (defaults to disabled)")
-    p_dadd.add_argument("--db", help="path to academiq.sqlite")
+    p_dadd.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_dadd.set_defaults(fn=cmd_discovery)
     p_drm = d_sub.add_parser("remove-source", help="remove a custom discovery source")
     p_drm.add_argument("id", help="custom source id")
-    p_drm.add_argument("--db", help="path to academiq.sqlite")
+    p_drm.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_drm.set_defaults(fn=cmd_discovery)
     p_drev = d_sub.add_parser("review", help="list candidates or apply a review action")
     p_drev.add_argument("--status", help="filter status")
@@ -831,7 +856,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_drev.add_argument("--action", help="approve|reject|request_evidence|mark_duplicate|merge|defer|recheck|edit")
     p_drev.add_argument("--note")
     p_drev.add_argument("--merge", help="existing entity id for merge action")
-    p_drev.add_argument("--db", help="path to academiq.sqlite")
+    p_drev.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_drev.set_defaults(fn=cmd_discovery)
     p_dsch = d_sub.add_parser("schedule", help="run due sources (scheduler-friendly)")
     p_dsch.add_argument("--run-once", action="store_true", help="run due enabled sources once and exit")
@@ -839,14 +864,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_dsch.add_argument("--iterations", type=int, default=1)
     p_dsch.add_argument("--limit", type=int, default=10)
     p_dsch.add_argument("--track", choices=["masters", "phd", "both"], help="degree track filter")
-    p_dsch.add_argument("--db", help="path to academiq.sqlite")
+    p_dsch.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_dsch.set_defaults(fn=cmd_discovery)
     p_dset = d_sub.add_parser("scheduler", help="print or install OS scheduler setup for due collection")
     p_dset.add_argument("--interval", type=int, default=60, help="minutes between runs")
     p_dset.add_argument("--limit", type=int, default=10, help="max results per source")
     p_dset.add_argument("--apply", action="store_true", help="create the Windows scheduled task now")
     p_dset.add_argument("--remove", action="store_true", help="remove the Windows scheduled task")
-    p_dset.add_argument("--db", help="path to academiq.sqlite")
+    p_dset.add_argument("--db", default=argparse.SUPPRESS, help="path to academiq.sqlite")
     p_dset.set_defaults(fn=cmd_discovery)
 
     return ap
@@ -867,7 +892,7 @@ def main(argv=None):
         return 1
     try:
         args.fn(args)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

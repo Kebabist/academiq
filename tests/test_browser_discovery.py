@@ -514,6 +514,135 @@ class DiscoveryBrowserTests(unittest.TestCase):
             self.browser.eval("document.querySelectorAll('input[name=\"candidate_ids\"]').length"), 1
         )
 
+    def test_select_all_sync_desktop_mobile_and_bulk_submit(self):
+        # Desktop (1280x800): Select All -> uncheck 1 -> Select All false + indeterminate -> recheck -> true
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.goto(f"{self.base}/discovery/queue")
+        self.browser.wait_for("document.getElementById('select-all-desktop') !== null", desc="desktop queue ready")
+        s1 = self.browser.eval("""(() => {
+            const sa = document.getElementById('select-all-desktop');
+            sa.click();
+            const desks = Array.from(document.querySelectorAll('.view-desktop input[name="candidate_ids"]'));
+            const afterAll = {sa: sa.checked, ind: sa.indeterminate, count: document.getElementById('bulk-selected-count').textContent};
+            desks[0].click();
+            const afterUncheck = {sa: sa.checked, ind: sa.indeterminate, d0: desks[0].checked, d1: desks[1].checked, count: document.getElementById('bulk-selected-count').textContent};
+            desks[0].click();
+            const afterRecheck = {sa: sa.checked, ind: sa.indeterminate, count: document.getElementById('bulk-selected-count').textContent};
+            desks[0].click(); // leave row 0 unchecked for resize test
+            return {len: desks.length, afterAll, afterUncheck, afterRecheck};
+        })()""")
+        self.assertEqual(s1["afterAll"], {"sa": True, "ind": False, "count": f"{s1['len']} selected"})
+        self.assertEqual(s1["afterUncheck"]["sa"], False)
+        self.assertEqual(s1["afterUncheck"]["ind"], True)
+        self.assertEqual(s1["afterUncheck"]["d0"], False)
+        self.assertEqual(s1["afterUncheck"]["count"], f"{s1['len'] - 1} selected")
+        self.assertEqual(s1["afterRecheck"], {"sa": True, "ind": False, "count": f"{s1['len']} selected"})
+
+        # Resize to mobile (375x812): unchecked row 0 stays unchecked, count matches, mobile Select All toggle works
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 812, "deviceScaleFactor": 1, "mobile": True})
+        time.sleep(0.25)
+        self.browser.eval("window.dispatchEvent(new Event('resize'))")
+        s2 = self.browser.eval("""(() => {
+            const saM = document.getElementById('select-all-mobile');
+            const mobs = Array.from(document.querySelectorAll('.view-mobile input[name="candidate_ids"]'));
+            const onEnter = {saM: saM.checked, indM: saM.indeterminate, m0: mobs[0].checked, m1: mobs[1].checked, count: document.getElementById('bulk-selected-count').textContent};
+            mobs[0].click();
+            const afterRecheck = {saM: saM.checked, indM: saM.indeterminate, count: document.getElementById('bulk-selected-count').textContent};
+            mobs[0].click();
+            const afterUncheck = {saM: saM.checked, indM: saM.indeterminate, count: document.getElementById('bulk-selected-count').textContent};
+            return {len: mobs.length, onEnter, afterRecheck, afterUncheck};
+        })()""")
+        self.assertEqual(s2["onEnter"]["saM"], False)
+        self.assertEqual(s2["onEnter"]["indM"], True)
+        self.assertEqual(s2["onEnter"]["m0"], False)
+        self.assertEqual(s2["onEnter"]["count"], f"{s2['len'] - 1} selected")
+        self.assertEqual(s2["afterRecheck"], {"saM": True, "indM": False, "count": f"{s2['len']} selected"})
+        self.assertEqual(s2["afterUncheck"]["saM"], False)
+        self.assertEqual(s2["afterUncheck"]["indM"], True)
+
+        # Submit bulk defer on mobile; confirm ONLY ticked rows (not row 0) changed in SQLite
+        first_val = int(self.browser.eval("document.querySelector('.view-mobile input[name=\"candidate_ids\"]').value"))
+        self.browser.click('form[action="/discovery/queue/bulk"] button[value="defer"]')
+        self.browser.wait_for("location.pathname === '/discovery/queue' && location.search.includes('ran=')", desc="bulk defer redirect")
+        rows = _rows(self.db, "SELECT id, review_status FROM discovery_candidates")
+        by_id = {r["id"]: r["review_status"] for r in rows}
+        self.assertEqual(by_id[first_val], "pending")
+        for cid, st in by_id.items():
+            if cid != first_val:
+                self.assertEqual(st, "deferred")
+
+    def test_pageshow_sync_breakpoint_and_positions_select_visible(self):
+        # Verify pageshow (bfcache restore) re-syncs badge & Select All state
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.goto(f"{self.base}/discovery/queue")
+        self.browser.wait_for("document.getElementById('select-all-desktop') !== null", desc="queue ready")
+        ps = self.browser.eval("""(() => {
+            const desks = Array.from(document.querySelectorAll('.view-desktop input[name="candidate_ids"]'));
+            desks.forEach((el, idx) => { el.checked = idx === 0; });
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            const sa = document.getElementById('select-all-desktop');
+            return {count: document.getElementById('bulk-selected-count').textContent, saChecked: sa.checked, saInd: sa.indeterminate};
+        })()""")
+        self.assertEqual(ps, {"count": "1 selected", "saChecked": False, "saInd": True})
+
+        # Verify exact 767px vs 768px breakpoint handoff in both directions.
+        # Wait for both viewport width and listener-synced disabled flags (Chromium
+        # updates window.innerWidth before queued matchMedia/resize handlers run).
+        for width, exp_mob_dis, exp_desk_dis in (
+            (767, False, True),
+            (768, True, False),
+            (767, False, True),
+            (768, True, False),
+        ):
+            self.browser.cdp.call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+            )
+            self.browser.wait_for(
+                f"window.innerWidth === {width}"
+                f" && document.querySelector('.view-mobile input[name=\"candidate_ids\"]').disabled === {str(exp_mob_dis).lower()}"
+                f" && document.querySelector('.view-desktop input[name=\"candidate_ids\"]').disabled === {str(exp_desk_dis).lower()}",
+                desc=f"viewport {width} breakpoint sync (mobDis={exp_mob_dis}, deskDis={exp_desk_dis})",
+            )
+            state = self.browser.eval("""(() => ({
+                mobDis: document.querySelector('.view-mobile input[name="candidate_ids"]').disabled,
+                deskDis: document.querySelector('.view-desktop input[name="candidate_ids"]').disabled
+            }))()""")
+            self.assertEqual(state, {"mobDis": exp_mob_dis, "deskDis": exp_desk_dis})
+
+        # Insert one position and verify Contact column parity (768px) and Applied <select> fit (1280px)
+        conn = sqlite3.connect(str(self.db))
+        try:
+            conn.execute(
+                "INSERT INTO positions (id, title, institution, location_country, status, application_status) "
+                "VALUES ('POS-CHEV-1', 'PhD ML Systems', 'Example University', 'Germany', 'new', 'applied')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 768, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.goto(f"{self.base}/positions")
+        self.browser.wait_for("document.querySelector('select[name=\"application_status\"]') !== null", desc="positions 768 ready")
+        col_parity = self.browser.eval("""(() => {
+            const vis = el => getComputedStyle(el).display !== 'none';
+            const th = Array.from(document.querySelectorAll('table thead th')).filter(vis).length;
+            const td = Array.from(document.querySelectorAll('table tbody tr td')).filter(vis).length;
+            return {th, td};
+        })()""")
+        self.assertEqual(col_parity["th"], col_parity["td"], col_parity)
+
+        self.browser.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        self.browser.wait_for("window.innerWidth === 1280", desc="viewport 1280")
+        fit = self.browser.eval("""(() => {
+            const box = document.querySelector('div[role="region"][aria-label="Scrollable table"]');
+            const sel = box.querySelector('select[name="application_status"]');
+            const br = box.getBoundingClientRect();
+            const sr = sel.getBoundingClientRect();
+            return {scrollOverflow: box.scrollWidth > box.clientWidth + 1, selRight: sr.right, boxRight: br.right, fits: sr.right <= br.right + 1};
+        })()""")
+        self.assertTrue(fit["fits"], fit)
+        self.assertFalse(fit["scrollOverflow"], fit)
+
 
 if __name__ == "__main__":
     unittest.main()

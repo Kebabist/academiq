@@ -9,14 +9,14 @@
  :checked="$store.bulk.ids.includes($el.dataset.rid)"
  @change="$store.bulk.toggle($el.dataset.rid)">
  <div class="min-w-0 flex-1">
- <a href="/professor/{{ r.id }}" class="font-medium hover:text-accent block truncate">{{ r.professor }}</a>
+ <a href="/professor/{{ r.id|path_seg }}" class="font-medium hover:text-accent block truncate">{{ r.professor }}</a>
  <div class="text-xs text-muted truncate">{{ r.university }}</div>
  </div>
  <select name="status" aria-label="Status for {{ r.professor }}"
  class="max-w-[9rem] text-xs rounded-md border border-line bg-surface px-1.5 py-1
  hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/40"
  data-refresh-status
- hx-post="/professor/{{ r.id }}/status" hx-swap="none"
+ hx-post="/professor/{{ r.id|path_seg }}/status" hx-swap="none"
  hx-trigger="change">
  {% for s in STATUS_TAXONOMY %}
  <option value="{{ s }}" {{ 'selected' if r.status == s }}>{{ STATUS_LABELS.get(s, s) }}</option>
@@ -37,7 +37,7 @@
  <caption class="sr-only">Professors, universities, scores and outreach status</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-2 py-2 w-8">
+ <th scope="col" class="px-2 py-2 w-8">
  <input type="checkbox" aria-label="Select all on page"
  class="rounded border-line text-accent focus:ring-accent/50"
  :checked="$store.bulk.allOnPage"
@@ -45,7 +45,7 @@
  </th>
  {% for col in ['professor','university','location_country','fit_tier','phd_recommendation','final_score_phd','masters_recommendation','final_score_masters','status'] %}
  {% set ndir = 'desc' if (params.sort == col and params.direction == 'asc') else 'asc' %}
- <th class="px-2.5 py-2 whitespace-nowrap select-none" {% if params.sort == col %}aria-sort="{{ 'ascending' if params.direction == 'asc' else 'descending' }}"{% endif %}>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap select-none" {% if params.sort == col %}aria-sort="{{ 'ascending' if params.direction == 'asc' else 'descending' }}"{% endif %}>
  <a href="/professors?{{ qs(sort=col, direction=ndir, page=1) }}"
  hx-get="/table-rows?{{ qs(sort=col, direction=ndir, page=1) }}"
  hx-target="#table-region" hx-swap="outerHTML"

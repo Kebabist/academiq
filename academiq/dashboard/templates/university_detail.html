@@ -5,7 +5,7 @@
 
 {% block content %}
 {% call page_header(u.university, u.location_country or "", back_href="/universities", back_label="All universities") %}
- <form method="post" action="/university/{{ u.normalized_name|urlencode }}/favorite">
+ <form method="post" action="/university/{{ u.normalized_name|path_seg }}/favorite">
  <button type="submit" aria-label="{{ 'Remove from favorites' if is_fav else 'Add to favorites' }}"
  class="pd-btn pd-btn-sm {{ 'border-[rgb(var(--pd-warn)/0.6)] bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if is_fav else '' }}">
  {{ icon('star' if is_fav else 'star-outline', 'pd-icon-sm') }} {{ 'Favorited' if is_fav else 'Favorite' }}
@@ -40,21 +40,22 @@
  {% if u.professors %}
  <div class="overflow-x-auto -m-4" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[44rem]">
+ <caption class="sr-only">Professors at {{ u.university }}</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2">Name</th>
- <th class="px-4 py-2">PhD</th>
- <th class="px-4 py-2">Score</th>
- <th class="px-4 py-2 hidden md:table-cell">Masters</th>
- <th class="px-4 py-2 hidden md:table-cell">Score</th>
- <th class="px-4 py-2">Status</th>
+ <th scope="col" class="px-4 py-2">Name</th>
+ <th scope="col" class="px-4 py-2">PhD</th>
+ <th scope="col" class="px-4 py-2">Score</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Masters</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Score</th>
+ <th scope="col" class="px-4 py-2">Status</th>
  </tr>
  </thead>
  <tbody>
  {% for p in u.professors %}
  <tr class="border-b border-line hover:bg-surface2/50">
  <td class="px-4 py-2">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  {% if p.email %}{% set _em = p.email|safe_mailto %}{% if _em %}<a href="{{ _em }}" aria-label="Email {{ p.professor }}" class="inline-flex align-middle text-muted hover:text-accent ml-1.5">{{ icon('mail', 'pd-icon-sm') }}</a>{% endif %}{% endif %}
  </td>
  <td class="px-4 py-2">{{ rec_badge(p.phd_recommendation) }}</td>

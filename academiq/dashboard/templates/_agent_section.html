@@ -12,7 +12,7 @@
  {% set lt = latest.get(tt) %}
  {% set busy = lt and lt.status in ('pending', 'in_progress') %}
  <button type="button" {{ 'disabled' if busy }}
- hx-post="/professor/{{ p.id }}/task/{{ tt }}" hx-target="#agent-section" hx-swap="outerHTML"
+ hx-post="/professor/{{ p.id|path_seg }}/task/{{ tt|path_seg }}" hx-target="#agent-section" hx-swap="outerHTML"
  class="flex flex-col items-center gap-1.5 py-3 rounded-lg border border-line bg-surface
  {{ 'opacity-60 cursor-not-allowed' if busy else 'hover:border-accent/60 hover:bg-surface2' }}
  transition-colors text-xs font-medium">

@@ -12,11 +12,11 @@
 <span class="pd-badge whitespace-nowrap {{ FUNDING_LEVEL_COLORS.get(f, 'bg-surface2 text-muted') }}">{{ FUNDING_LEVEL_LABELS.get(f, f or 'Unknown') }}</span>
 {%- endmacro %}
 
-{% macro field(name, label, value='', type='text', placeholder='', required=false, extra='') -%}
+{% macro field(name, label, value='', type='text', placeholder='', required=false, step='', min='', max='') -%}
 <label class="block min-w-0">
  <span class="text-xs text-muted font-medium">{{ label }}{% if required %} <span class="pd-danger" aria-hidden="true">*</span>{% endif %}</span>
  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}"
- placeholder="{{ placeholder }}" {% if required %}required{% endif %} {{ extra|safe }}
+ placeholder="{{ placeholder }}" {% if required %}required{% endif %}{% if step != '' %} step="{{ step }}"{% endif %}{% if min != '' %} min="{{ min }}"{% endif %}{% if max != '' %} max="{{ max }}"{% endif %}
  class="mt-1 w-full h-9 px-2.5 rounded-lg bg-surface2/50 border border-line text-sm
  focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent">
 </label>
@@ -63,8 +63,4 @@
  Export saved as <code>{{ exported }}</code>
  </div>
  {% endif %}
-{%- endmacro %}
-
-{% macro input_cls() -%}
-h-9 px-2.5 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent
 {%- endmacro %}

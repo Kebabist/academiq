@@ -17,13 +17,14 @@
 {% if tasks %}
 <div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table">
  <table class="w-full text-sm min-w-[52rem]">
+ <caption class="sr-only">Agent background task activity</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-4 py-2 whitespace-nowrap">Requested</th>
- <th class="px-4 py-2">Task</th>
- <th class="px-4 py-2">Professor</th>
- <th class="px-4 py-2">Status</th>
- <th class="px-4 py-2 hidden md:table-cell">Result</th>
+ <th scope="col" class="px-4 py-2 whitespace-nowrap">Requested</th>
+ <th scope="col" class="px-4 py-2">Task</th>
+ <th scope="col" class="px-4 py-2">Professor</th>
+ <th scope="col" class="px-4 py-2">Status</th>
+ <th scope="col" class="px-4 py-2 hidden md:table-cell">Result</th>
  </tr>
  </thead>
  <tbody>
@@ -37,7 +38,7 @@
  </span>
  </td>
  <td class="px-4 py-2.5 max-w-[14rem]">
- <a href="/professor/{{ t.professor_id }}" class="hover:text-accent truncate block" title="{{ t.professor_id }}">
+ <a href="/professor/{{ t.professor_id|path_seg }}" class="hover:text-accent truncate block" title="{{ t.professor_id }}">
  {{ t.professor_id.split('-university-')[0].replace('-', ' ')|title if '-university-' in t.professor_id else t.professor_id }}</a>
  <span class="text-xs text-muted truncate block">{{ t.professor_id.split('-university-', 1)[1]|replace('-', ' ')|title if '-university-' in t.professor_id else '' }}</span>
  </td>

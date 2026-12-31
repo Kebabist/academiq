@@ -15,7 +15,7 @@
  {% endfor %}
  <span class="text-muted text-sm ml-2">min score</span>
  {% for ms in [6, 7, 8] %}
- <a href="/shortlist?track={{ track }}&amp;min_score={{ ms }}"
+ <a href="/shortlist?track={{ track|path_seg }}&amp;min_score={{ ms }}"
  class="w-7 h-7 inline-flex items-center justify-center rounded-full border text-xs font-medium transition-colors
  {{ 'bg-accent/10 border-accent/40 text-accent' if min_score == ms
  else 'border-line text-muted hover:text-ink hover:bg-surface2' }}">{{ ms }}</a>

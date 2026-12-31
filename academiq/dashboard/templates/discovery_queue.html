@@ -12,6 +12,7 @@
  </div>
 </div>
 {% if error %}<div class="pd-banner pd-banner-error" role="alert">{{ error }}</div>{% endif %}
+{% if ran %}<div class="pd-banner pd-banner-ok" role="status">{{ ran }}</div>{% endif %}
 
 <form method="get" action="/discovery/queue" class="pd-toolbar" aria-label="Filter candidates">
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full">
@@ -50,14 +51,23 @@
  <button type="submit" name="action" value="defer" class="pd-btn">Defer</button>
  <label for="bulk-note" class="sr-only">Note for the selected candidates</label>
  <input id="bulk-note" type="text" name="note" placeholder="Optional note for review history" class="flex-1 min-w-[12rem]">
+ <span class="text-xs text-muted" id="bulk-selected-count">0 selected</span>
  <span class="text-xs text-muted">Each button changes only the ticked rows.</span>
  </div>
  <div class="view-desktop hidden md:block overflow-x-auto border border-line rounded-xl bg-surface" tabindex="0" role="region" aria-label="Candidates table, scrollable">
- <table class="w-full text-sm min-w-[64rem]">
+ <table class="w-full text-sm">
+ <caption class="sr-only">Discovery review queue candidates</caption>
  <thead>
  <tr>
- <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Select all on page" onclick="document.querySelectorAll('input[name=candidate_ids]').forEach(c=>c.checked=this.checked)"></th>
- <th class="px-3 py-2">ID</th><th class="px-3 py-2">Candidate</th><th class="px-3 py-2">Type</th><th class="px-3 py-2">Track</th><th class="px-3 py-2">Deadline / State</th><th class="px-3 py-2">Source</th><th class="px-3 py-2">Country</th><th class="px-3 py-2">Match or duplicate</th><th class="px-3 py-2">Relevance</th><th class="px-3 py-2">Review</th><th class="px-3 py-2">Discovered</th>
+ <th scope="col" class="px-2.5 py-2 w-8"><input type="checkbox" id="select-all-desktop" aria-label="Select all on page" onclick="document.querySelectorAll('.view-desktop input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();"></th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">ID</th>
+ <th scope="col" class="px-2.5 py-2">Candidate</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Type / Track</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Cycle / Deadline</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Match</th>
+ <th scope="col" class="px-2.5 py-2">Relevance</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Review</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Discovered</th>
  </tr></thead>
  <tbody>
  {% for c in rows %}
@@ -66,24 +76,25 @@
  {% set opp = c.opportunity_status or rel.opportunity_status or 'undated' %}
  {% set app_u = (c.application_url or (c.payload or {}).get('application_url') or '')|safe_href %}
  <tr class="border-b border-line last:border-0 align-top">
- <td class="px-3 py-2.5"><input type="checkbox" name="candidate_ids" value="{{ c.id }}" aria-label="Select {{ c.name }}"></td>
- <td class="px-3 py-2.5 font-mono text-xs"><a class="text-accent hover:underline" href="/discovery/candidate/{{ c.id }}">#{{ c.id }}</a></td>
- <td class="px-3 py-2.5 max-w-[22rem]"><a href="/discovery/candidate/{{ c.id }}" class="font-medium hover:text-accent break-words">{{ c.name }}</a>{% if c.university or c.organization %}<div class="text-xs text-muted break-words">{{ c.university or c.organization }}</div>{% endif %}{% if app_u and app_u != c.url %}<div class="text-xs mt-0.5"><a class="text-accent hover:underline" href="{{ app_u }}" target="_blank" rel="noopener noreferrer">Application link</a></div>{% endif %}</td>
- <td class="px-3 py-2.5 text-xs">{{ entity_labels.get(c.entity_type, c.entity_type) }}</td>
- <td class="px-3 py-2.5 text-xs whitespace-nowrap">{% if c.degree_track and c.degree_track != 'unknown' %}<span class="pd-badge bg-surface2">{{ track_labels.get(c.degree_track, c.degree_track) }}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
- <td class="px-3 py-2.5 text-xs whitespace-nowrap"><span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok' if opp == 'open' else ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger' if opp == 'expired' else ('bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if opp == 'upcoming' else 'bg-surface2 text-muted')) }}">{{ opportunity_labels.get(opp, opp) }}</span>{% if c.deadline_date or rel.deadline_date %}<div class="text-muted tabular-nums mt-0.5">{{ c.deadline_date or rel.deadline_date }}</div>{% endif %}</td>
- <td class="px-3 py-2.5 text-xs">{{ c.source_id }}</td>
- <td class="px-3 py-2.5 text-xs text-muted">{{ c.country or '-' }}</td>
- <td class="px-3 py-2.5 text-xs">{% if c.match_confidence == 'new' %}<span class="text-muted">new</span>{% else %}<span class="pd-badge {{ 'pd-ok' if c.match_confidence == 'confident' else 'pd-warn' }}">{{ c.match_confidence }}</span>{% if c.matched_entity_id %}<div class="text-muted break-words mt-1">{{ c.matched_entity_type }}: {{ c.matched_entity_id }}</div>{% elif c.duplicate_of %}<div class="text-muted mt-1">candidate #{{ c.duplicate_of }}</div>{% endif %}{% endif %}</td>
- <td class="px-3 py-2.5 text-xs">{% if rel.priority_score is not none %}<span class="font-semibold tabular-nums">{{ rel.priority_score }}</span>{% else %}<span class="text-muted">unknown</span>{% endif %}{% if tags.primary %}<div class="text-muted">{{ tags.primary|join(', ') }}</div>{% endif %}{% if rel.why_matched %}<div class="text-muted mt-0.5">{{ rel.why_matched[0] }}</div>{% endif %}{% if rel.mandatory_restriction %}<div class="pd-danger mt-0.5">restriction flagged</div>{% endif %}</td>
- <td class="px-3 py-2.5 text-xs"><span class="pd-badge bg-surface2">{{ status_labels.get(c.review_status, c.review_status) }}</span></td>
- <td class="px-3 py-2.5 text-xs text-muted whitespace-nowrap">{{ c.discovered_at }}</td>
+ <td class="px-2.5 py-2.5"><input type="checkbox" name="candidate_ids" value="{{ c.id }}" aria-label="Select {{ c.name }}"></td>
+ <td class="px-2.5 py-2.5 font-mono text-xs whitespace-nowrap"><a class="text-accent hover:underline" href="/discovery/candidate/{{ c.id }}">#{{ c.id }}</a></td>
+ <td class="px-2.5 py-2.5 min-w-[13rem] max-w-[20rem]"><a href="/discovery/candidate/{{ c.id }}" class="font-medium hover:text-accent break-words">{{ c.name }}</a>{% if c.university or c.organization %}<div class="text-xs text-muted break-words">{{ c.university or c.organization }}</div>{% endif %}<div class="text-xs text-muted mt-0.5"><span class="font-mono whitespace-nowrap">{{ c.source_id }}</span>{% if c.country %} &middot; <span class="whitespace-nowrap">{{ c.country }}</span>{% endif %}</div>{% if app_u and app_u != c.url %}<div class="text-xs mt-0.5"><a class="text-accent hover:underline" href="{{ app_u }}" target="_blank" rel="noopener noreferrer">Application link</a></div>{% endif %}</td>
+ <td class="px-2.5 py-2.5 text-xs whitespace-nowrap"><div>{{ entity_labels.get(c.entity_type, c.entity_type) }}</div>{% if c.degree_track and c.degree_track != 'unknown' %}<div class="mt-0.5"><span class="pd-badge bg-surface2">{{ track_labels.get(c.degree_track, c.degree_track) }}</span></div>{% endif %}</td>
+ <td class="px-2.5 py-2.5 text-xs whitespace-nowrap"><span class="pd-badge {{ 'bg-[rgb(var(--pd-ok)/0.1)] pd-ok' if opp == 'open' else ('bg-[rgb(var(--pd-danger)/0.1)] pd-danger' if opp == 'expired' else ('bg-[rgb(var(--pd-warn)/0.12)] pd-warn' if opp == 'upcoming' else 'bg-surface2 text-muted')) }}">{{ opportunity_labels.get(opp, opp) }}</span>{% if c.deadline_date or rel.deadline_date %}<div class="text-muted tabular-nums mt-0.5">{{ c.deadline_date or rel.deadline_date }}</div>{% endif %}</td>
+ <td class="px-2.5 py-2.5 text-xs whitespace-nowrap">{% if c.match_confidence == 'new' %}<span class="text-muted">new</span>{% else %}<span class="pd-badge {{ 'pd-ok' if c.match_confidence == 'confident' else 'pd-warn' }}">{{ c.match_confidence }}</span>{% if c.matched_entity_id %}<div class="text-muted break-words mt-1 max-w-[10rem] whitespace-normal">{{ c.matched_entity_type }}: {{ c.matched_entity_id }}</div>{% elif c.duplicate_of %}<div class="text-muted mt-1">candidate #{{ c.duplicate_of }}</div>{% endif %}{% endif %}</td>
+ <td class="px-2.5 py-2.5 text-xs max-w-[12rem]">{% if rel.priority_score is not none %}<span class="font-semibold tabular-nums">{{ rel.priority_score }}</span>{% else %}<span class="text-muted">unknown</span>{% endif %}{% if tags.primary %}<div class="text-muted">{{ tags.primary|join(', ') }}</div>{% endif %}{% if rel.why_matched %}<div class="text-muted mt-0.5">{{ rel.why_matched[0] }}</div>{% endif %}{% if rel.mandatory_restriction %}<div class="pd-danger mt-0.5">restriction flagged</div>{% endif %}</td>
+ <td class="px-2.5 py-2.5 text-xs whitespace-nowrap"><span class="pd-badge bg-surface2">{{ status_labels.get(c.review_status, c.review_status) }}</span></td>
+ <td class="px-2.5 py-2.5 text-xs text-muted whitespace-nowrap tabular-nums">{{ c.discovered_at|local_ts }}</td>
  </tr>
  {% endfor %}
  </tbody>
  </table>
 </div>
  <div class="view-mobile md:hidden space-y-2">
+ <label class="flex items-center gap-2 px-2 py-1 text-xs text-muted">
+  <input type="checkbox" id="select-all-mobile" aria-label="Select all candidates on mobile" onclick="document.querySelectorAll('.view-mobile input[name=candidate_ids]:not(:disabled)').forEach(c=>c.checked=this.checked); if (window._updateSelectedCount) window._updateSelectedCount();">
+  Select all on page
+ </label>
  {% for c in rows %}
  {% set rel = c.relevance or {} %}
  {% set tags = (rel.research_tags or {}) %}
@@ -103,7 +114,7 @@
  <div><dt class="text-muted">Cycle state</dt><dd>{{ opportunity_labels.get(opp, opp) }}{% if c.deadline_date or rel.deadline_date %} ({{ c.deadline_date or rel.deadline_date }}){% endif %}</dd></div>
  <div><dt class="text-muted">Source</dt><dd class="break-words">{{ c.source_id }}</dd></div>
  <div><dt class="text-muted">Country</dt><dd>{{ c.country or '-' }}</dd></div>
- <div><dt class="text-muted">Discovered</dt><dd class="whitespace-nowrap">{{ c.discovered_at }}</dd></div>
+ <div><dt class="text-muted">Discovered</dt><dd class="whitespace-nowrap">{{ c.discovered_at|local_ts }}</dd></div>
  <div class="col-span-2">
  <dt class="text-muted">Match</dt>
  <dd>{% if c.match_confidence == 'new' %}<span class="text-muted">new</span>{% else %}<span class="pd-badge {{ 'pd-ok' if c.match_confidence == 'confident' else 'pd-warn' }}">{{ c.match_confidence }}</span>{% if c.matched_entity_id %}<span class="text-muted break-words"> {{ c.matched_entity_type }}: {{ c.matched_entity_id }}</span>{% elif c.duplicate_of %}<span class="text-muted"> candidate #{{ c.duplicate_of }}</span>{% endif %}{% endif %}</dd>
@@ -119,35 +130,65 @@
 
 <script>
 (function () {
- var mobileQuery = window.matchMedia("(max-width: 767px)");
+ var desktopQuery = window.matchMedia("(min-width: 768px)");
+ var lastMobile = null;
+ function isMobile() { return !desktopQuery.matches; }
+ function updateSelectionUI() {
+  var mobile = isMobile();
+  var activeInputs = Array.from(
+   document.querySelectorAll((mobile ? ".view-mobile" : ".view-desktop") + " input[name='candidate_ids']:not(:disabled)")
+  );
+  var checkedCount = activeInputs.filter(function (el) { return el.checked; }).length;
+  var badge = document.getElementById("bulk-selected-count");
+  if (badge) badge.textContent = checkedCount + " selected";
+  var allChecked = activeInputs.length > 0 && checkedCount === activeInputs.length;
+  var someChecked = checkedCount > 0 && checkedCount < activeInputs.length;
+  var saDesk = document.getElementById("select-all-desktop");
+  var saMob = document.getElementById("select-all-mobile");
+  if (saDesk) {
+   saDesk.checked = !mobile && allChecked;
+   saDesk.indeterminate = !mobile && someChecked;
+  }
+  if (saMob) {
+   saMob.checked = mobile && allChecked;
+   saMob.indeterminate = mobile && someChecked;
+  }
+ }
+ window._updateSelectedCount = updateSelectionUI;
  function syncCandidateInputs() {
- var mobile = mobileQuery.matches;
- var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
- var mobileInputs = document.querySelectorAll(".view-mobile input[name='candidate_ids']");
- var desktopByValue = new Map();
- desktopInputs.forEach(function (input) { desktopByValue.set(input.value, input); });
- mobileInputs.forEach(function (mobileInput) {
- var desktopInput = desktopByValue.get(mobileInput.value);
- if (desktopInput) {
- if (mobile) {
- mobileInput.checked = mobileInput.checked || desktopInput.checked;
- } else {
- desktopInput.checked = desktopInput.checked || mobileInput.checked;
+  var mobile = isMobile();
+  var desktopInputs = document.querySelectorAll(".view-desktop input[name='candidate_ids']");
+  var mobileInputs = document.querySelectorAll(".view-mobile input[name='candidate_ids']");
+  var desktopByValue = new Map();
+  desktopInputs.forEach(function (input) { desktopByValue.set(input.value, input); });
+  if (lastMobile !== null && lastMobile !== mobile) {
+   mobileInputs.forEach(function (mobileInput) {
+    var desktopInput = desktopByValue.get(mobileInput.value);
+    if (desktopInput) {
+     if (mobile) {
+      mobileInput.checked = desktopInput.checked;
+     } else {
+      desktopInput.checked = mobileInput.checked;
+     }
+    }
+   });
+  }
+  mobileInputs.forEach(function (mobileInput) { mobileInput.disabled = !mobile; });
+  desktopInputs.forEach(function (desktopInput) { desktopInput.disabled = mobile; });
+  lastMobile = mobile;
+  updateSelectionUI();
  }
- }
- mobileInput.disabled = !mobile;
+ document.addEventListener("change", function (e) {
+  if (e.target && e.target.name === "candidate_ids") updateSelectionUI();
  });
- desktopInputs.forEach(function (desktopInput) {
- desktopInput.disabled = mobile;
- });
- }
  syncCandidateInputs();
- if (typeof mobileQuery.addEventListener === "function") {
- mobileQuery.addEventListener("change", syncCandidateInputs);
- } else if (typeof mobileQuery.addListener === "function") {
- mobileQuery.addListener(syncCandidateInputs);
+ if (typeof desktopQuery.addEventListener === "function") {
+  desktopQuery.addEventListener("change", syncCandidateInputs);
+ } else if (typeof desktopQuery.addListener === "function") {
+  desktopQuery.addListener(syncCandidateInputs);
  }
  window.addEventListener("resize", syncCandidateInputs);
+ window.addEventListener("pageshow", syncCandidateInputs);
 })();
 </script>
 

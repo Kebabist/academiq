@@ -197,20 +197,19 @@ class OpenAlexAuthorsConnector(_OpenAlexBase):
         short = _short_id(inst)
         if _INST_ID_RE.match(short):
             return short
-        try:
-            inst_data = self._get(ctx, "/institutions", {"search": inst, "per_page": 1})
-            results = inst_data.get("results") or []
-            if isinstance(results, list) and results and isinstance(results[0], dict):
-                resolved = _short_id(results[0].get("id"))
-                if _INST_ID_RE.match(resolved):
-                    return resolved
-        except Exception:
-            pass
+        inst_data = self._get(ctx, "/institutions", {"search": inst, "per_page": 1})
+        results = inst_data.get("results") or []
+        if isinstance(results, list) and results and isinstance(results[0], dict):
+            resolved = _short_id(results[0].get("id"))
+            if _INST_ID_RE.match(resolved):
+                return resolved
         return ""
 
     def _resolve_topic_ids(self, ctx: ConnectorContext, topics: list[str]) -> list[str]:
         found: list[str] = []
         seen: set[str] = set()
+        last_err: Exception | None = None
+        succeeded = 0
         per_page = max(1, min(int(ctx.limit), 3))
         for raw_topic in topics[:3]:
             topic = raw_topic.strip()
@@ -218,7 +217,9 @@ class OpenAlexAuthorsConnector(_OpenAlexBase):
                 continue
             try:
                 data = self._get(ctx, "/topics", {"search": topic, "per_page": per_page})
-            except Exception:
+                succeeded += 1
+            except Exception as exc:
+                last_err = exc
                 continue
             results = data.get("results")
             if not isinstance(results, list):
@@ -230,6 +231,8 @@ class OpenAlexAuthorsConnector(_OpenAlexBase):
                 if _TOPIC_ID_RE.match(tid) and tid not in seen:
                     seen.add(tid)
                     found.append(tid)
+        if succeeded == 0 and last_err is not None:
+            raise last_err
         return found
 
     def _convert(self, ctx: ConnectorContext, item: dict) -> dict | None:
@@ -368,12 +371,9 @@ class OpenAlexAuthorsConnector(_OpenAlexBase):
             return self._run_paged(ctx, "/authors", None, self._convert, extra=extra)
         if inst_id:
             # Never combine institution filter with broken author-name `search=<topic>`.
-            try:
-                from_works = self._authors_from_works(ctx, query, inst_id)
-                if from_works:
-                    return from_works
-            except Exception:
-                pass
+            from_works = self._authors_from_works(ctx, query, inst_id)
+            if from_works:
+                return from_works
             return self._run_paged(
                 ctx,
                 "/authors",

@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-
+import math
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from typing import Any
@@ -381,9 +382,12 @@ def _clean_funding_data(data: dict[str, Any]) -> dict[str, Any]:
         raw = _s(data.get("amount_value"))
         if raw:
             try:
-                out["amount_value"] = float(raw.replace(",", ""))
+                val = float(raw.replace(",", ""))
             except ValueError:
                 raise ValidationError("Amount value must be a number.") from None
+            if not math.isfinite(val) or val < 0:
+                raise ValidationError("Amount value must be a finite non-negative number.")
+            out["amount_value"] = val
         else:
             out["amount_value"] = None
     if "guaranteed" in data:
@@ -432,7 +436,14 @@ def _clean_internship_data(data: dict[str, Any], *,
                 "To mark a record Verified, record its official source URL first.")
     if "amount_value" in out:
         raw = out["amount_value"]
-        out["amount_value"] = raw
+        if raw:
+            try:
+                val = float(raw.replace(",", ""))
+            except ValueError:
+                raise ValidationError("Amount value must be a number.") from None
+            if not math.isfinite(val) or val < 0:
+                raise ValidationError("Amount value must be a finite non-negative number.")
+            out["amount_value"] = str(val)
     return out
 
 
@@ -718,9 +729,36 @@ def set_archived(scholarship_id: str, archived: bool = True) -> bool:
     return True
 
 
+def _is_synthetic_scholarship_program(row: sqlite3.Row | dict[str, Any]) -> bool:
+    pid = str(row["id"] or "")
+    track = str(row["track"] or "")
+    notes = str(row["notes"] or "")
+    return track == "scholarship" and (
+        pid.startswith(("prog-", "disc-prog-"))
+        or notes.startswith("Linked scholarship record ")
+        or notes.startswith("Placeholder created when promoting discovery scholarship ")
+    )
+
+
 def _ensure_program(conn, sch: dict[str, Any]) -> str:
-    """Keep a linked university_programs row for the existing /deadlines page."""
+    """Keep a synthetic linked university_programs row for /deadlines without overwriting real programs."""
     pid = sch.get("university_program_id") or f"prog-{str(sch['id']).lower()}"
+    existing = conn.execute(
+        "SELECT id, track, notes FROM university_programs WHERE id = ?", (pid,)
+    ).fetchone()
+    if existing is not None:
+        if _is_synthetic_scholarship_program(existing):
+            now = _now()
+            conn.execute(
+                """UPDATE university_programs SET updated_at = ?, university = ?, location_country = ?,
+                          department_url = ?, program_name = ?, funding_info = ?, funding_confidence = ?
+                   WHERE id = ?""",
+                (now, sch.get("university") or "", sch.get("country") or "",
+                 sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
+                 sch.get("funding_summary") or "", sch.get("verification_status") or "", pid),
+            )
+        conn.execute("UPDATE scholarships SET university_program_id = ? WHERE id = ?", (pid, sch["id"]))
+        return pid
     now = _now()
     conn.execute(
         """INSERT OR IGNORE INTO university_programs
@@ -731,14 +769,6 @@ def _ensure_program(conn, sch: dict[str, Any]) -> str:
          sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
          sch.get("funding_summary") or "", sch.get("verification_status") or "",
          f"Linked scholarship record {sch['id']}"),
-    )
-    conn.execute(
-        """UPDATE university_programs SET updated_at = ?, university = ?, location_country = ?,
-                  department_url = ?, program_name = ?, funding_info = ?, funding_confidence = ?
-           WHERE id = ?""",
-        (now, sch.get("university") or "", sch.get("country") or "",
-         sch.get("official_url") or "", sch.get("programme") or sch.get("name") or "",
-         sch.get("funding_summary") or "", sch.get("verification_status") or "", pid),
     )
     conn.execute("UPDATE scholarships SET university_program_id = ? WHERE id = ?", (pid, sch["id"]))
     return pid
@@ -757,13 +787,16 @@ def add_funding(scholarship_id: str, data: dict[str, Any]) -> int:
         if not t.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
             raise ValidationError("Scholarship not found.")
         fields = ["scholarship_id", "created_at", "updated_at", "source_field"]
-        values = [scholarship_id, now, now, "manual"]
+        values = [scholarship_id, now, now, f"manual:{uuid.uuid4().hex[:12]}"]
         for key in FUNDING_FIELDS:
             fields.append(key)
             values.append(clean.get(key, None) if key in ("amount_value",) else clean.get(key, ""))
-        cur = t.execute(
-            f"INSERT INTO scholarship_funding ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
-            values)
+        try:
+            cur = t.execute(
+                f"INSERT INTO scholarship_funding ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                values)
+        except sqlite3.IntegrityError:
+            raise ValidationError("A funding component with those details already exists.") from None
         new_id = cur.lastrowid
         t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",
                   (now, scholarship_id))
@@ -842,18 +875,18 @@ def _clean_deadline_data(data: dict[str, Any]) -> dict[str, str]:
 def add_deadline(scholarship_id: str, data: dict[str, Any]) -> int:
     clean = _clean_deadline_data(data)
     with _conn() as conn:
-        row = conn.execute("SELECT * FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone()
-        if not row:
-            raise ValidationError("Scholarship not found.")
-        dup = conn.execute(
-            """SELECT 1 FROM program_deadlines
-               WHERE scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
-                 AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
-            (scholarship_id, clean["deadline_date"], clean["deadline_type"],
-             clean["deadline_time"], clean["deadline_timezone"])).fetchone()
-        if dup:
-            raise ValidationError("An identical deadline already exists for this scholarship.")
         with db.transaction(conn) as t:
+            row = t.execute("SELECT * FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone()
+            if not row:
+                raise ValidationError("Scholarship not found.")
+            dup = t.execute(
+                """SELECT 1 FROM program_deadlines
+                   WHERE scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
+                     AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
+                (scholarship_id, clean["deadline_date"], clean["deadline_type"],
+                 clean["deadline_time"], clean["deadline_timezone"])).fetchone()
+            if dup:
+                raise ValidationError("An identical deadline already exists for this scholarship.")
             pid = _ensure_program(t, dict(row))
             cur = t.execute(
                 """INSERT INTO program_deadlines
@@ -877,19 +910,28 @@ def add_deadline(scholarship_id: str, data: dict[str, Any]) -> int:
 def update_deadline(deadline_id: int, data: dict[str, Any], *, scholarship_id: str | None = None) -> bool:
     clean = _clean_deadline_data(data)
     with _conn() as conn:
-        old = conn.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
-        if not old:
-            return False
-        old = dict(old)
-        if old.get("scholarship_id") is None:
-            raise ValidationError("Only scholarship deadlines can be edited here.")
-        if scholarship_id and old["scholarship_id"] != scholarship_id:
-            raise ValidationError("Deadline does not belong to this scholarship.")
-        changes = {k: v for k, v in clean.items() if _s(old.get(k)) != _s(v)}
-        if not changes:
-            return True
-        cols = list(changes.keys())
         with db.transaction(conn) as t:
+            old = t.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
+            if not old:
+                return False
+            old = dict(old)
+            if old.get("scholarship_id") is None:
+                raise ValidationError("Only scholarship deadlines can be edited here.")
+            if scholarship_id and old["scholarship_id"] != scholarship_id:
+                raise ValidationError("Deadline does not belong to this scholarship.")
+            dup = t.execute(
+                """SELECT 1 FROM program_deadlines
+                   WHERE id != ? AND scholarship_id = ? AND deadline_date = ? AND deadline_type = ?
+                     AND COALESCE(deadline_time, '') = ? AND COALESCE(deadline_timezone, '') = ?""",
+                (deadline_id, old["scholarship_id"], clean["deadline_date"], clean["deadline_type"],
+                 clean["deadline_time"], clean["deadline_timezone"]),
+            ).fetchone()
+            if dup:
+                raise ValidationError("An identical deadline already exists for this scholarship.")
+            changes = {k: v for k, v in clean.items() if _s(old.get(k)) != _s(v)}
+            if not changes:
+                return True
+            cols = list(changes.keys())
             t.execute(f"UPDATE program_deadlines SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
                       [changes[c] for c in cols] + [deadline_id])
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",
@@ -904,13 +946,13 @@ def update_deadline(deadline_id: int, data: dict[str, Any], *, scholarship_id: s
 
 def delete_deadline(deadline_id: int) -> bool:
     with _conn() as conn:
-        old = conn.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
-        if not old:
-            return False
-        old = dict(old)
-        if not old.get("scholarship_id"):
-            raise ValidationError("Only scholarship deadlines can be deleted here.")
         with db.transaction(conn) as t:
+            old = t.execute("SELECT * FROM program_deadlines WHERE id = ?", (deadline_id,)).fetchone()
+            if not old:
+                return False
+            old = dict(old)
+            if not old.get("scholarship_id"):
+                raise ValidationError("Only scholarship deadlines can be deleted here.")
             t.execute("DELETE FROM program_deadlines WHERE id = ?", (deadline_id,))
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",
                       (_now(), old["scholarship_id"]))
@@ -926,26 +968,29 @@ def add_document(scholarship_id: str, data: dict[str, Any]) -> int:
     name = _s(data.get("name"))
     if not name:
         raise ValidationError("Document name is required.")
+    sub_status = _s(data.get("submission_status")) or "not_started"
+    if sub_status not in DOCUMENT_SUBMISSION_STATUSES:
+        raise ValidationError(f"Invalid submission status: {sub_status!r}.")
     now = _now()
     with _conn() as conn:
-        if not conn.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
-            raise ValidationError("Scholarship not found.")
-        exists = conn.execute(
-            "SELECT 1 FROM scholarship_documents WHERE scholarship_id = ? AND lower(name) = lower(?)",
-            (scholarship_id, name)).fetchone()
-        if exists:
-            raise ValidationError(f"Document {name!r} already exists for this scholarship.")
-        order = conn.execute(
-            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM scholarship_documents WHERE scholarship_id = ?",
-            (scholarship_id,)).fetchone()[0]
         with db.transaction(conn) as t:
+            if not t.execute("SELECT 1 FROM scholarships WHERE id = ?", (scholarship_id,)).fetchone():
+                raise ValidationError("Scholarship not found.")
+            exists = t.execute(
+                "SELECT 1 FROM scholarship_documents WHERE scholarship_id = ? AND lower(name) = lower(?)",
+                (scholarship_id, name)).fetchone()
+            if exists:
+                raise ValidationError(f"Document {name!r} already exists for this scholarship.")
+            order = t.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM scholarship_documents WHERE scholarship_id = ?",
+                (scholarship_id,)).fetchone()[0]
             cur = t.execute(
                 """INSERT INTO scholarship_documents
                    (scholarship_id, name, doc_type, notes, completed, submission_status,
                     sort_order, created_at, updated_at)
                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)""",
                 (scholarship_id, name, _s(data.get("doc_type")),
-                 _s(data.get("notes")), _s(data.get("submission_status")) or "not_started",
+                 _s(data.get("notes")), sub_status,
                  order, now, now))
             new_id = cur.lastrowid
             t.execute("UPDATE scholarships SET updated_at = ?, manually_edited = 1 WHERE id = ?",

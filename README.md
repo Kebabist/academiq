@@ -3,7 +3,6 @@
 Local-first workspace for graduate and PhD outreach, academic discovery, scholarship funding, internships, and application deadlines.
 
 [![CI](https://github.com/Kebabist/academiq/actions/workflows/ci.yml/badge.svg)](https://github.com/Kebabist/academiq/actions/workflows/ci.yml)
-[![Tailwind CSS](https://github.com/Kebabist/academiq/actions/workflows/tailwind.yml/badge.svg)](https://github.com/Kebabist/academiq/actions/workflows/tailwind.yml)
 ![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)
 ![SQLite WAL](https://img.shields.io/badge/storage-SQLite%20WAL-003B57?logo=sqlite&logoColor=white)
 [![Ruff](https://img.shields.io/badge/lint-ruff-261230?logo=ruff&logoColor=white)](pyproject.toml)
@@ -80,17 +79,17 @@ All screenshots use synthetic demo data rendered in `UTC (+00:00)`.
 
 | Command | Purpose |
 |---|---|
-| `academiq init [--demo] [--force]` | Create `./data/academiq.sqlite` and starter `profile.toml` |
-| `academiq demo [--reset]` | Seed or wipe synthetic demo data |
+| `academiq init [--demo] [--force] [--db PATH]` | Create `./data/academiq.sqlite` (or `--db`) and starter `profile.toml` |
+| `academiq demo [--reset [--yes]]` | Seed synthetic demo data, or wipe demo data (non-demo DB requires `--yes`) |
 | `academiq import csrankings [--country ...] [--region ...] [--limit N] [--refresh]` | Import CS faculty from CSRankings and cache locally |
 | `academiq serve [--host 127.0.0.1] [--port 8000] [--no-open]` | Start the local dashboard |
 | `academiq digest <ids...> [--out DIR]` | Fetch DBLP publication digests for scoring |
 | `academiq apply <judgment.json>` | Validate and save an evidence-backed scoring judgment |
 | `academiq worker tasks [--batch-size N] [--status]` | Process queued paper-fetch and draft-email tasks |
-| `academiq worker gmail-scan [--dry-run]` | Classify Gmail replies into the confirmation queue |
+| `academiq worker gmail-scan [--dry-run] [--status]` | Classify Gmail replies into the confirmation queue, or show scan status |
 | `academiq setup-gmail [--client-secret FILE]` | Run one-time Gmail OAuth setup |
 | `academiq discovery run [--source ID] [--track masters\|phd\|both] [--due] [--limit N]` | Collect discovery candidates into the staging queue |
-| `academiq discovery status` / `sources [--json]` | Show collector health, next due time, categories, and run history |
+| `academiq discovery [status]` / `sources [--json]` | Show collector health, next due time, categories, and run history |
 | `academiq discovery add-source` / `remove-source` | Register or remove custom `official_page` or `rss_feed` sources |
 | `academiq discovery review [--status ...] [--track ...] [--candidate ID] [--action ...]` | Inspect or resolve queued candidates |
 | `academiq discovery schedule [--run-once]` / `scheduler` | Run due collectors once/in a loop, or print setup (Windows `--apply` installs Task Scheduler) |
@@ -152,11 +151,19 @@ Environment variables:
 | `ACADEMIQ_BACKUP_PASSPHRASE` | Passphrase for `academiq backup --encrypt` and `.gpg` restores (passed via stdin, not argv) |
 | `ACADEMIQ_BROWSER_PATH` | Explicit Chrome or Chromium executable path for browser tests |
 | `ACADEMIQ_LIVE_SMOKE` | Set to `1` to opt in to live provider smoke tests |
+| `OPENALEX_MAILTO` | Optional polite-pool email for OpenAlex (and fallback for Crossref) |
+| `CROSSREF_MAILTO` | Optional polite-pool email for Crossref REST API |
+| `SEMANTIC_SCHOLAR_API_KEY` | Optional API key enabling Semantic Scholar topic-to-paper-to-author discovery |
+| `XDG_CONFIG_HOME` | Override base directory for `~/.config/academiq` (e.g. default Gmail token path) |
+| `XDG_CACHE_HOME` | Override base directory for `~/.cache/academiq/csrankings` dataset cache |
+| `ACADEMIQ_PROJECT_ROOT` | Primary root override for locating `research/scholarships-2027` on import |
+| `PROJECT_ROOT` | Fallback root override for locating `research/scholarships-2027` on import |
+| `ACADEMIQ_WORKSPACE` | Workspace root override for locating scholarship import sources |
 
 ## Security and privacy model
 
-- **Localhost-only by default:** `academiq serve` binds to `127.0.0.1`, and the app enforces both a localhost guard and a same-origin guard for state-changing requests.
-- **No built-in authentication:** do not expose the dashboard directly to the public internet. Put it behind an authenticated tunnel or reverse proxy if remote access is needed.
+- **Localhost-only by default:** `academiq serve` binds to `127.0.0.1`, warns on non-loopback `--host`, and enforces loopback `Host` validation, client IP checks, defensive response headers (including CSP), and same-origin CSRF checks on state-changing requests.
+- **No built-in authentication:** do not expose the dashboard directly to the public internet. Use loopback binding plus an SSH tunnel or authenticated reverse proxy if remote access is needed.
 - **Least-privilege Gmail OAuth:** requests `gmail.readonly` and `gmail.compose` only. Reply classifications always stop at a human confirmation queue before changing professor statuses.
 - **Encrypted backups:** `academiq backup --encrypt` writes intermediate plaintext only inside a locked private temp directory, invokes GPG with `--passphrase-fd 0`, cleans up temporary files in `finally`, and removes partial ciphertext on failure.
 - **Repository hygiene:** `.gitignore` excludes `data/`, `profile.toml`, `*.sqlite*`, `*.gpg`, `.env*`, `*token*`, `.config/`, `backups/`, and `exports/`.
@@ -170,7 +177,7 @@ python -m compileall -q academiq tests
 bash scripts/build_tailwind.sh
 ```
 
-CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff (`ruff==0.17.8`), and Tailwind CSS reproducibility verification. Remote CI has not been executed for the post-`v0.2.0` discovery revision described here. See [docs/testing.md](docs/testing.md) for exact commands, skips, live-smoke behavior, and verification chronology.
+CI runs on every push and pull request across Python 3.11 and 3.12, including headless Chromium discovery tests, pinned Ruff (`ruff==0.17.8`), and Tailwind CSS reproducibility verification (`.github/workflows/ci.yml`). Remote CI has not been executed for local uncommitted or unpushed revisions. See [docs/testing.md](docs/testing.md) for exact commands, skips, live-smoke behavior, and verification chronology.
 
 ## Release notes
 

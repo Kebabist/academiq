@@ -5,7 +5,7 @@
  <div class="flex flex-wrap items-start justify-between gap-3">
  <div class="min-w-0">
  <div class="flex flex-wrap items-center gap-2">
- <a href="/professor/{{ c.professor_id }}" class="font-medium hover:text-accent">{{ c.professor }}</a>
+ <a href="/professor/{{ c.professor_id|path_seg }}" class="font-medium hover:text-accent">{{ c.professor }}</a>
  <span class="text-xs text-muted">{{ c.university }}</span>
  </div>
  <div class="flex flex-wrap items-center gap-2 mt-1.5 text-sm">
@@ -24,7 +24,7 @@
  class="h-8 px-3 rounded-lg bg-[rgb(var(--pd-ok))] text-white text-xs font-medium hover:bg-[rgb(var(--pd-ok))] transition-colors">
  Confirm
  </button>
- <button @click="editing = !editing"
+ <button type="button" @click="editing = !editing"
  class="h-8 px-3 rounded-lg border border-line text-xs font-medium hover:bg-surface2 transition-colors">
  Edit
  </button>
@@ -47,7 +47,7 @@
  <option value="{{ s }}" {{ 'selected' if c.status == s }}>{{ STATUS_LABELS.get(s, s) }}</option>
  {% endfor %}
  </select>
- <input type="text" name="note" value="{{ c.note or '' }}" placeholder="Note (optional)"
+ <input type="text" name="note" aria-label="Confirmation note" value="{{ c.note or '' }}" placeholder="Note (optional)"
  class="flex-1 min-w-[12rem] h-9 px-3 rounded-lg bg-surface border border-line text-sm
  focus:outline-none focus:ring-2 focus:ring-accent/40">
  </div>

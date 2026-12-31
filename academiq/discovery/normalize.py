@@ -183,7 +183,7 @@ def safe_href(value: Any, *, allow_mailto: bool = False, allow_relative: bool = 
             port = sp.port
             if port is not None and not (1 <= port <= 65535):
                 return ""
-            if not allow_relative and (sp.username is not None or sp.password is not None):
+            if sp.username is not None or sp.password is not None:
                 return ""
             return raw
         if allow_mailto and scheme == "mailto":

@@ -168,9 +168,12 @@ class EuraxessJobsConnector(BaseConnector):
                     continue
                 seen.add(href)
                 self.items_seen += 1
-                # Keep only individual job pages (e.g. /jobs/489696), count others as rejected.
-                if not re.match(r"^/jobs/\d+/?$", urlparse(href).path):
-                    self.reject({"url": href}, "not an individual job page")
+                # Keep only individual EURAXESS job pages (e.g. /jobs/489696), count others as rejected.
+                parsed_href = urlparse(href)
+                scheme_ok = parsed_href.scheme.lower() in ("http", "https") and not parsed_href.username and not parsed_href.password
+                host_ok = (parsed_href.hostname or "").lower() in ("euraxess.ec.europa.eu", "www.euraxess.ec.europa.eu")
+                if not scheme_ok or not host_ok or not re.match(r"^/jobs/\d+/?$", parsed_href.path):
+                    self.reject({"url": href}, "not an individual job page on euraxess.ec.europa.eu")
                     continue
                 new_links += 1
                 if not title:

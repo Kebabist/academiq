@@ -137,7 +137,7 @@ DDL: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS program_deadlines (
         id                       INTEGER PRIMARY KEY AUTOINCREMENT,
-        university_program_id    TEXT NOT NULL REFERENCES university_programs(id) ON DELETE CASCADE,
+        university_program_id    TEXT REFERENCES university_programs(id) ON DELETE SET NULL,
 
         deadline_type            TEXT,
         deadline_date            TEXT,
@@ -631,19 +631,19 @@ _PROFESSOR_STATUS_SQL = ",".join("'" + s + "'" for s in _PROFESSOR_STATUSES)
 CONSTRAINTS: list[str] = [
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_status_ins
         BEFORE INSERT ON discovery_candidates
-        WHEN NEW.review_status NOT IN ('pending','needs_review','needs_evidence','approved','rejected','deferred','duplicate')
+        WHEN NEW.review_status IS NULL OR NEW.review_status NOT IN ('pending','needs_review','needs_evidence','approved','rejected','deferred','duplicate')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.review_status'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_status_upd
         BEFORE UPDATE OF review_status ON discovery_candidates
-        WHEN NEW.review_status NOT IN ('pending','needs_review','needs_evidence','approved','rejected','deferred','duplicate')
+        WHEN NEW.review_status IS NULL OR NEW.review_status NOT IN ('pending','needs_review','needs_evidence','approved','rejected','deferred','duplicate')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.review_status'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_conf_ins
         BEFORE INSERT ON discovery_candidates
-        WHEN NEW.match_confidence NOT IN ('new','possible','confident')
+        WHEN NEW.match_confidence IS NULL OR NEW.match_confidence NOT IN ('new','possible','confident')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.match_confidence'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_conf_upd
         BEFORE UPDATE OF match_confidence ON discovery_candidates
-        WHEN NEW.match_confidence NOT IN ('new','possible','confident')
+        WHEN NEW.match_confidence IS NULL OR NEW.match_confidence NOT IN ('new','possible','confident')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.match_confidence'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_score_ins
         BEFORE INSERT ON discovery_candidates
@@ -655,19 +655,19 @@ CONSTRAINTS: list[str] = [
         BEGIN SELECT RAISE(ABORT, 'confidence must be between 0 and 1'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_run_status_ins
         BEFORE INSERT ON discovery_runs
-        WHEN NEW.status NOT IN ('running','completed','completed_with_errors','failed')
+        WHEN NEW.status IS NULL OR NEW.status NOT IN ('running','completed','completed_with_errors','failed')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_runs.status'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_run_status_upd
         BEFORE UPDATE OF status ON discovery_runs
-        WHEN NEW.status NOT IN ('running','completed','completed_with_errors','failed')
+        WHEN NEW.status IS NULL OR NEW.status NOT IN ('running','completed','completed_with_errors','failed')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_runs.status'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_track_ins
         BEFORE INSERT ON discovery_candidates
-        WHEN NEW.degree_track NOT IN ('masters','phd','both','postdoc','undergrad','unknown')
+        WHEN NEW.degree_track IS NULL OR NEW.degree_track NOT IN ('masters','phd','both','postdoc','undergrad','unknown')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.degree_track'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_cand_track_upd
         BEFORE UPDATE OF degree_track ON discovery_candidates
-        WHEN NEW.degree_track NOT IN ('masters','phd','both','postdoc','undergrad','unknown')
+        WHEN NEW.degree_track IS NULL OR NEW.degree_track NOT IN ('masters','phd','both','postdoc','undergrad','unknown')
         BEGIN SELECT RAISE(ABORT, 'invalid discovery_candidates.degree_track'); END""",
     """CREATE TRIGGER IF NOT EXISTS trg_disc_run_track_ins
         BEFORE INSERT ON discovery_runs
@@ -700,6 +700,7 @@ DDL = DDL + SCHOLARSHIP_DDL + DISCOVERY_DDL
 INDEXES: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_professors_status ON professors(status)",
     "CREATE INDEX IF NOT EXISTS idx_professors_stage ON professors(stage)",
+    "CREATE INDEX IF NOT EXISTS idx_professors_country ON professors(location_country)",
     "CREATE INDEX IF NOT EXISTS idx_status_history_prof ON status_history(professor_id)",
     """CREATE INDEX IF NOT EXISTS idx_status_history_gmail_msg_id
        ON status_history(gmail_message_id) WHERE gmail_message_id IS NOT NULL""",
@@ -708,6 +709,12 @@ INDEXES: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_university_programs_university ON university_programs(university)",
     """CREATE INDEX IF NOT EXISTS idx_program_deadlines_program
        ON program_deadlines(university_program_id)""",
+    "CREATE INDEX IF NOT EXISTS idx_program_deadlines_date ON program_deadlines(deadline_date)",
+    "CREATE INDEX IF NOT EXISTS idx_scholarships_archived_prog ON scholarships(archived, university_program_id)",
+    "CREATE INDEX IF NOT EXISTS idx_applications_prog_sch ON applications(program_id, scholarship_id)",
+    "CREATE INDEX IF NOT EXISTS idx_disc_candidates_country ON discovery_candidates(country)",
+    "CREATE INDEX IF NOT EXISTS idx_disc_candidates_dup_of ON discovery_candidates(duplicate_of)",
+    "CREATE INDEX IF NOT EXISTS idx_disc_candidates_run_id ON discovery_candidates(run_id)",
     "CREATE INDEX IF NOT EXISTS idx_agent_tasks_status ON agent_tasks(status)",
     "CREATE INDEX IF NOT EXISTS idx_agent_tasks_professor_type ON agent_tasks(professor_id, task_type)",
     "CREATE INDEX IF NOT EXISTS idx_paper_recs_professor ON paper_recommendations(professor_id)",

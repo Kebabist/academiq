@@ -256,17 +256,21 @@ class RssFeedConnector(BaseConnector):
     source_label = "RSS / Atom feed"
 
     def fetch(self, ctx: ConnectorContext) -> list[dict[str, Any]]:
-        urls = list(self.config.get("urls") or [])
+        configured_urls = list(self.config.get("urls") or [])
+        urls = list(configured_urls)
         if ctx.query and ctx.query.startswith(("http://", "https://")):
             urls = [ctx.query]
         if not urls:
             raise ConnectorError("rss_feed source has no configured URLs")
         entity_types = [str(e).strip() for e in (self.config.get("entity_types") or ["scholarship", "funding", "internship"]) if str(e).strip()]
         raw_allow = self.config.get("allowed_hosts")
-        if raw_allow:
-            allowed_hosts = normalize_host_allowlist(raw_allow)
-        else:
-            allowed_hosts = normalize_host_allowlist([urlparse(u).hostname for u in urls if urlparse(u).hostname])
+        allowed_hosts = normalize_host_allowlist(raw_allow) if raw_allow else ()
+        if not allowed_hosts:
+            allowed_hosts = normalize_host_allowlist(
+                [urlparse(u).hostname for u in configured_urls if urlparse(u).hostname]
+            )
+        if not allowed_hosts:
+            raise ConnectorError("rss_feed source requires configured allowed_hosts or urls")
         respect_robots = bool(self.config.get("respect_robots", True))
         raw_kw = self.config.get("keywords") or []
         keywords = [str(k).strip() for k in (raw_kw if isinstance(raw_kw, list) else str(raw_kw).split(",")) if str(k).strip()]

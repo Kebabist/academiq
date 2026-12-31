@@ -130,5 +130,5 @@ def apply_judgment(db_path: Path, judgment: dict) -> str:
 
 def apply_file(db_path: Path, path: str | Path) -> str:
     """Apply one judgment from a JSON file."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return apply_judgment(db_path, json.load(f))

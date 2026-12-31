@@ -660,7 +660,7 @@ class RouteTests(unittest.TestCase):
         import httpx
         async def go():
             t = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 50001))
-            async with httpx.AsyncClient(transport=t, base_url="http://127.0.0.1") as c:
+            async with httpx.AsyncClient(transport=t, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as c:
                 for path in ["/scholarships", "/scholarships?verification=verified&status=open&funding=full",
                              "/scholarships/new", "/scholarships/V01", "/scholarships/GF02",
                              "/scholarship-links", "/internships", "/internships/new", "/internships/GI01",
@@ -693,7 +693,7 @@ class RouteTests(unittest.TestCase):
         import httpx
         async def go():
             t = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 50002))
-            async with httpx.AsyncClient(transport=t, base_url="http://127.0.0.1") as c:
+            async with httpx.AsyncClient(transport=t, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as c:
                 # create
                 r = await c.post("/scholarships/create", data={
                     "name": "Form Created Scholarship", "university": "Form University",
@@ -811,7 +811,7 @@ class RouteTests(unittest.TestCase):
                 r = await c.get("/internships")
                 self.assertEqual(r.status_code, 403)
             local = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 50004))
-            async with httpx.AsyncClient(transport=local, base_url="http://127.0.0.1") as c:
+            async with httpx.AsyncClient(transport=local, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"}) as c:
                 r = await c.get("/scholarships/DOES-NOT-EXIST")
                 self.assertEqual(r.status_code, 404)
                 r = await c.get("/internships/DOES-NOT-EXIST")
@@ -897,7 +897,8 @@ class ExportTests(unittest.TestCase):
             ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
             sheet_names = [s.attrib["name"] for s in wb.findall(".//m:sheet", ns)]
             self.assertEqual(sheet_names, ["Scholarships", "Funding_Components", "Deadlines",
-                                           "Documents", "Professor_Matches", "Internships", "Export_Info"])
+                                           "Documents", "Professor_Matches", "Internships",
+                                           "History", "Imports", "Export_Info"])
             # every sheet XML parses and contains expected values
             for i in range(1, len(sheet_names) + 1):
                 ET.fromstring(z.read(f"xl/worksheets/sheet{i}.xml"))

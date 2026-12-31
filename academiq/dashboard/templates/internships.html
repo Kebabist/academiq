@@ -24,7 +24,7 @@
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
  <div class="text-xs text-muted">Rolling</div>
- <div class="text-2xl font-semibold text-sky-500">{{ stats.rolling }}</div>
+ <div class="text-2xl font-semibold text-sky-700 dark:text-sky-300">{{ stats.rolling }}</div>
  </div>
  <div class="bg-surface border border-line rounded-xl p-3">
  <div class="text-xs text-muted">Paid</div>
@@ -42,7 +42,7 @@
 
 <form method="get" action="/internships" class="bg-surface border border-line rounded-xl p-3 mb-4">
  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
- <input type="search" name="search" aria-label="Search internships" value="{{ search }}" placeholder="Search ID, position, organization, country…"
+ <input type="search" name="search" aria-label="Search internships" value="{{ search }}" placeholder="Search ID, role, org, country"
  class="h-9 px-3 rounded-lg bg-surface2/50 border border-line text-sm focus:outline-none focus:ring-2 focus:ring-accent/40">
  <select name="mode" aria-label="Internship mode" class="h-9 px-2 rounded-lg bg-surface2/50 border border-line text-sm">
  <option value="">All modes</option>
@@ -82,19 +82,19 @@
 
 {% if rows %}
 <div class="overflow-x-auto border border-line rounded-xl bg-surface shadow-sm" tabindex="0" role="region" aria-label="Scrollable table">
- <table class="w-full text-sm min-w-[64rem]">
+ <table class="w-full text-sm">
+ <caption class="sr-only">Internship opportunities</caption>
  <thead>
  <tr class="text-left text-xs text-muted uppercase tracking-wide border-b border-line bg-surface2/50">
- <th class="px-3 py-2">ID</th>
- <th class="px-3 py-2">Position</th>
- <th class="px-3 py-2">Location</th>
- <th class="px-3 py-2">Mode</th>
- <th class="px-3 py-2">Pay</th>
- <th class="px-3 py-2">Travel / stay</th>
- <th class="px-3 py-2">Deadline</th>
- <th class="px-3 py-2">Status</th>
- <th class="px-3 py-2">Verification</th>
- <th class="px-3 py-2 text-right">Actions</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">ID</th>
+ <th scope="col" class="px-2.5 py-2">Position</th>
+ <th scope="col" class="px-2.5 py-2">Location</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Mode</th>
+ <th scope="col" class="px-2.5 py-2">Pay / Support</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Deadline</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Status</th>
+ <th scope="col" class="px-2.5 py-2 whitespace-nowrap">Verification</th>
+ <th scope="col" class="px-2.5 py-2 text-right whitespace-nowrap">Actions</th>
  </tr>
  </thead>
  <tbody>
@@ -102,22 +102,22 @@
  {% set dd = r.deadline_date|days_until %}
  <tr class="border-b border-line last:border-0 hover:bg-surface2/40 align-top {{ 'opacity-60' if r.archived }}">
  <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
- <a href="/internships/{{ r.id|urlencode }}" class="text-accent hover:underline">{{ r.id }}</a>
+ <a href="/internships/{{ r.id|path_seg }}" class="text-accent hover:underline">{{ r.id }}</a>
  </td>
  <td class="px-3 py-2 max-w-[20rem]">
- <a href="/internships/{{ r.id|urlencode }}" class="font-medium hover:text-accent break-words">{{ r.position }}</a>
+ <a href="/internships/{{ r.id|path_seg }}" class="font-medium hover:text-accent break-words">{{ r.position }}</a>
  {% if r.organization %}<div class="text-xs text-muted break-words">{{ r.organization }}</div>{% endif %}
  </td>
  <td class="px-3 py-2 text-xs text-muted max-w-[12rem] break-words">{{ r.country or r.location or '-' }}</td>
  <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.mode or '-' }}</td>
- <td class="px-3 py-2 text-xs max-w-[12rem] break-words">
+ <td class="px-2.5 py-2 text-xs max-w-[14rem] break-words">
  <span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium
  {{ 'bg-[rgb(var(--pd-ok)/0.12)] pd-ok ' if r.paid == 'paid'
  else 'bg-[rgb(var(--pd-danger)/0.12)] pd-danger ' if r.paid == 'unpaid'
  else 'bg-surface2 text-muted' }}">{{ r.paid or 'unknown' }}</span>
  {% if r.pay_text %}<div class="text-muted mt-1 break-words">{{ r.pay_text }}</div>{% endif %}
+ {% if r.travel_support %}<div class="text-muted mt-0.5 break-words">{{ r.travel_support }}</div>{% endif %}
  </td>
- <td class="px-3 py-2 text-xs text-muted max-w-[14rem] break-words">{{ r.travel_support or '-' }}</td>
  <td class="px-3 py-2 text-xs whitespace-nowrap">
  {% if r.deadline_date %}
  <span class="tabular-nums">{{ r.deadline_date }}</span>{% if r.deadline_time %} {{ r.deadline_time }}{% endif %}
@@ -140,8 +140,8 @@
  </td>
  <td class="px-3 py-2 whitespace-nowrap">{{ vbadge(r.verification_status) }}</td>
  <td class="px-3 py-2 whitespace-nowrap text-right">
- <a href="/internships/{{ r.id|urlencode }}" class="text-xs text-accent hover:underline">Open</a>
- <form method="post" action="/internships/{{ r.id|urlencode }}/archive" class="inline">
+ <a href="/internships/{{ r.id|path_seg }}" class="text-xs text-accent hover:underline">Open</a>
+ <form method="post" action="/internships/{{ r.id|path_seg }}/archive" class="inline">
  <input type="hidden" name="archived" value="{{ '0' if r.archived else '1' }}">
  <input type="hidden" name="next" value="{{ request.url.path ~ ('?' ~ request.url.query if request.url.query else '') }}">
  <button type="submit" class="text-xs text-muted hover:text-ink underline underline-offset-2 ml-2">{{ 'Restore' if r.archived else 'Archive' }}</button>

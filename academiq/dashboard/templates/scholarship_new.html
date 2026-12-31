@@ -8,7 +8,7 @@
 {{ page_header("New scholarship", "Saved directly to the SQLite funding database", back_href="/scholarships", back_label="Scholarships") }}
 {{ alert(error) }}
 
-<form method="post" action="/scholarships/create" class="space-y-4 max-w-5xl">
+<form method="post" action="/scholarships/create" data-dirty-guard class="space-y-4 max-w-5xl">
  <input type="hidden" name="submission_token" value="{{ submission_token or '' }}">
  <div class="bg-surface border border-line rounded-xl p-4">
  <h2 class="font-semibold text-sm mb-3">Core details</h2>

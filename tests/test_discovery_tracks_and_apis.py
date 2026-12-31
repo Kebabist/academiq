@@ -464,7 +464,8 @@ class AggregationAndRouteTests(unittest.TestCase):
         os.environ["ACADEMIQ_DB_PATH"] = str(self.db)
         try:
             from academiq.dashboard import app as appmod
-            client = TestClient(appmod.app, client=("127.0.0.1", 51050), follow_redirects=False)
+            client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"},
+                                client=("127.0.0.1", 51050), follow_redirects=False)
 
             # verification=needs_evidence filter must now actually filter!
             r_ver = client.get("/discovery/queue?verification=needs_evidence")

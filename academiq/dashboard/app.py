@@ -6,7 +6,8 @@ through dashboard.db; no ORM.
 """
 from __future__ import annotations
 
-import json
+import hashlib
+import ipaddress
 import math
 import re
 import secrets
@@ -19,7 +20,9 @@ from urllib.parse import quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -49,6 +52,67 @@ _PROFILE_TZ_CACHE: tuple[str | None, int | None, int | None, str, ZoneInfo] = (
 app = FastAPI(title="Academiq")
 
 
+_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+# Alpine.js v3 evaluates template expressions via new Function (needs 'unsafe-eval').
+# Templates also include small inline scripts/styles and a data: SVG favicon.
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+def _normalize_client_host(host: str) -> str:
+    raw = (host or "").strip()
+    if raw == "testclient":
+        return raw
+    try:
+        ip = ipaddress.ip_address(raw.strip("[]"))
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ip)
+    except ValueError:
+        return raw.lower()
+
+
+def _parse_host_hostname(host_header: str | None) -> str | None:
+    if not host_header:
+        return None
+    val = host_header.strip()
+    if not val or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "@/?#\\" for ch in val):
+        return None
+    if val.startswith("["):
+        end = val.find("]")
+        if end < 0:
+            return None
+        hostname = val[1:end]
+        rest = val[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit() and 1 <= int(rest[1:]) <= 65535):
+            return None
+        try:
+            ip = ipaddress.ip_address(hostname)
+            return str(ip.ipv4_mapped) if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else str(ip)
+        except ValueError:
+            return None
+    if val.count(":") > 1:
+        return None
+    if ":" in val:
+        hostname, port = val.rsplit(":", 1)
+        if not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
+            return None
+    else:
+        hostname = val
+    hostname = hostname.lower().rstrip(".")
+    return hostname or None
+
+
 def _origin_tuple(value: str) -> tuple[str, str, int] | None:
     try:
         parsed = urlsplit(value)
@@ -60,24 +124,52 @@ def _origin_tuple(value: str) -> tuple[str, str, int] | None:
         return None
 
 
+def _apply_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+    return response
+
+
 @app.middleware("http")
-async def same_origin_post_guard(request: Request, call_next):
-    """Block cross-origin state-changing requests (CSRF / Origin protection)."""
+async def local_only_and_security_guard(request: Request, call_next):
+    """Enforce loopback client + trusted Host + same-origin CSRF checks and security headers."""
+    raw_client = request.client.host if request.client else ""
+    client_host = _normalize_client_host(raw_client)
+    if client_host not in _LOCAL_CLIENTS:
+        return _apply_security_headers(JSONResponse({"detail": "Localhost only"}, status_code=403))
+
+    hostname = _parse_host_hostname(request.headers.get("host"))
+    allowed_hosts = _LOOPBACK_HOSTS | ({"testserver"} if raw_client == "testclient" else set())
+    if hostname is None or hostname not in allowed_hosts:
+        return _apply_security_headers(JSONResponse({"detail": "Untrusted Host header"}, status_code=403))
+
     if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
         expected = _origin_tuple(str(request.url))
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
         fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        has_fetch_site = "sec-fetch-site" in request.headers
         blocked = False
-        if fetch_site and fetch_site not in ("same-origin", "none"):
+        if expected is None:
             blocked = True
-        elif origin is not None:
-            blocked = origin.strip().lower() == "null" or _origin_tuple(origin) != expected
-        elif referer and _origin_tuple(referer) != expected:
-            blocked = True
+        else:
+            if has_fetch_site and fetch_site != "same-origin":
+                blocked = True
+            if origin is not None and (origin.strip().lower() == "null" or _origin_tuple(origin) != expected):
+                blocked = True
+            if referer is not None and _origin_tuple(referer) != expected:
+                blocked = True
+            if not has_fetch_site and origin is None and referer is None:
+                # Fail closed when Sec-Fetch-Site, Origin, and Referer are all absent.
+                blocked = True
         if blocked:
-            return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
-    return await call_next(request)
+            return _apply_security_headers(JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403))
+
+    response = await call_next(request)
+    return _apply_security_headers(response)
 
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
@@ -276,6 +368,19 @@ templates.env.filters["days_until"] = _days_until
 from ..discovery.normalize import safe_href as _safe_href, safe_mailto as _safe_mailto
 templates.env.filters["safe_href"] = _safe_href
 templates.env.filters["safe_mailto"] = _safe_mailto
+def _path_seg(value: object) -> str:
+    """Percent-encode one URL path segment or query value with safe=''."""
+    return quote("" if value is None else str(value), safe="")
+
+
+def _dom_id(value: object) -> str:
+    """Return a stable HTML5-safe hex token; prepend a letter prefix (e.g. 'pos-row-') for CSS #id selectors."""
+    raw = "" if value is None else str(value)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+templates.env.filters["path_seg"] = _path_seg
+templates.env.filters["dom_id"] = _dom_id
 templates.env.globals["today"] = date.today().isoformat()
 templates.env.globals["STATUS_TAXONOMY"] = STATUS_TAXONOMY
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
@@ -367,7 +472,7 @@ MAP_TITLE_ALIASES: dict[str, list[str]] = {
 
 # Every title present in the vendored SVG (for the datalist suggestions).
 from pathlib import Path as _Path
-_svg_src = (_Path(__file__).resolve().parent / "templates" / "_world_map.html").read_text()
+_svg_src = (_Path(__file__).resolve().parent / "templates" / "_world_map.html").read_text(encoding="utf-8")
 ALL_MAP_TITLES: list[str] = sorted(set(re.findall(r"<title>([^<]+)</title>", _svg_src)))
 
 templates.env.globals["all_titles"] = ALL_MAP_TITLES
@@ -384,16 +489,70 @@ def _include_hidden(request: Request) -> bool:
     return request.query_params.get("show_hidden") == "1"
 
 
+@app.exception_handler(StarletteHTTPException)
+async def _academiq_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    accept = (request.headers.get("accept") or "").lower()
+    is_htmx = (request.headers.get("hx-request") or "").strip().lower() == "true"
+    if (
+        exc.status_code == 404
+        and not is_htmx
+        and request.method == "GET"
+        and "text/html" in accept
+    ):
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": 404, "detail": exc.detail or "Page not found"},
+            status_code=404,
+        )
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _academiq_server_error_handler(request: Request, exc: Exception):
+    accept = (request.headers.get("accept") or "").lower()
+    is_htmx = (request.headers.get("hx-request") or "").strip().lower() == "true"
+    method = request.method.upper()
+    if not is_htmx and "text/html" in accept and method in ("GET", "POST", "HEAD"):
+        if method == "HEAD":
+            resp = Response(status_code=500, media_type="text/html; charset=utf-8")
+        else:
+            try:
+                resp = templates.TemplateResponse(
+                    request,
+                    "error.html",
+                    {"status_code": 500, "detail": "Internal Server Error"},
+                    status_code=500,
+                )
+            except Exception:
+                resp = HTMLResponse(
+                    "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>500 - Academiq</title></head>"
+                    "<body><h1>500 Internal Server Error</h1><p>An unexpected error occurred.</p>"
+                    "<p><a href='/'>Back to Overview</a></p></body></html>",
+                    status_code=500,
+                )
+    else:
+        resp = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+    return _apply_security_headers(resp)
+
+
 @app.post("/settings/hidden-countries")
 async def set_hidden_countries(request: Request):
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="JSON body must be an object")
     if "countries" in payload:
         countries = payload["countries"]
         if not isinstance(countries, list):
             raise HTTPException(status_code=400, detail="countries must be a list")
         db.set_hidden_countries([str(c) for c in countries])
     if "show_hidden" in payload:
-        db.set_show_hidden(bool(payload["show_hidden"]))
+        if not isinstance(payload["show_hidden"], bool):
+            raise HTTPException(status_code=400, detail="show_hidden must be a boolean")
+        db.set_show_hidden(payload["show_hidden"])
     return {"ok": True, "hidden": db.get_hidden_countries(),
             "show_hidden": db.get_show_hidden()}
 
@@ -403,8 +562,8 @@ def health():
     try:
         n = db.retry_once_on_lock(db.count_professors)
         return {"status": "ok", "professors": n}
-    except Exception as e:
-        return {"status": "error", "detail": str(e)}
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Database unavailable"}, status_code=503)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -503,7 +662,6 @@ def professors_page(request: Request):
     params = _table_params(request)
     options = db.retry_once_on_lock(db.get_filter_options)
     ctx = _table_context(request, params, options)
-    ctx["filter_options_json"] = json.dumps(options)
     return templates.TemplateResponse(request, "professors.html", ctx)
 
 
@@ -521,17 +679,35 @@ def table_rows(request: Request):
 
 @app.post("/professor/{professor_id}/status")
 def professor_status(professor_id: str, request: Request, status: str = Form(...)):
-    db.change_professor_status(professor_id, status)
+    try:
+        updated = db.change_professor_status(professor_id, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="Professor not found")
     row = db.get_professor_by_id(professor_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     return templates.TemplateResponse(request, "_row.html", {"r": row})
 
 
 @app.post("/bulk-status")
 async def bulk_status(request: Request):
-    payload = await request.json()
-    ids = [str(i) for i in payload.get("ids", [])]
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="JSON body must be an object")
+    raw_ids = payload.get("ids")
     status = payload.get("status")
-    updated = db.bulk_change_status(ids, status)
+    if not isinstance(raw_ids, list) or not isinstance(status, str):
+        raise HTTPException(status_code=400, detail="Expected 'ids' list and 'status' string")
+    ids = [str(i) for i in raw_ids]
+    try:
+        updated = db.bulk_change_status(ids, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"updated": updated}
 
 
@@ -569,15 +745,25 @@ def professor_detail(request: Request, professor_id: str):
 
 @app.post("/professor/{professor_id}/notes")
 def save_notes(request: Request, professor_id: str, notes: str = Form("")):
-    db.update_professor_notes(professor_id, notes.strip())
+    if not db.update_professor_notes(professor_id, notes.strip()):
+        raise HTTPException(status_code=404, detail="Professor not found")
     p = db.get_professor_by_id(professor_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     return templates.TemplateResponse(request, "_notes_card.html", {"p": p})
 
 
 @app.post("/professor/{professor_id}/status-detail")
 def status_detail(request: Request, professor_id: str, status: str = Form(...)):
-    db.change_professor_status(professor_id, status)
+    try:
+        updated = db.change_professor_status(professor_id, status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="Professor not found")
     p = db.get_professor_by_id(professor_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Professor not found")
     history = db.get_status_history(professor_id)
     return templates.TemplateResponse(request, "_status_card.html",
                                       {"p": p, "history": history})
@@ -694,14 +880,17 @@ def university_detail(request: Request, slug: str):
 @app.post("/university/{slug}/tier")
 def university_set_tier(slug: str, tier: str = Form("")):
     """Assign/clear tier. Empty value clears. Redirect back to the uni page."""
-    db.retry_once_on_lock(db.set_university_tier, slug, tier or None)
-    return RedirectResponse(f"/university/{quote(slug)}", status_code=303)
+    try:
+        db.retry_once_on_lock(db.set_university_tier, slug, tier or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return RedirectResponse(f"/university/{_path_seg(slug)}", status_code=303)
 
 
 @app.post("/university/{slug}/favorite")
 def university_toggle_favorite(slug: str):
     db.retry_once_on_lock(db.toggle_favorite_university, slug)
-    return RedirectResponse(f"/university/{quote(slug)}", status_code=303)
+    return RedirectResponse(f"/university/{_path_seg(slug)}", status_code=303)
 
 
 # --- Tier board (/tiers) --------------------------------------------------------
@@ -728,32 +917,22 @@ def tiers_page(request: Request):
     return templates.TemplateResponse(request, "tiers.html", _tier_board_ctx(request))
 
 
-@app.get("/tiers-board")
-def tiers_board_fragment(request: Request):
-    """HTMX fragment: tier columns after a change."""
-    return templates.TemplateResponse(request, "_tier_columns.html", _tier_board_ctx(request))
-
-
-
-
 # --- Countries: world map + country detail ------------------------------------
 
 
 def _country_fill(contacted: int, prof_count: int, hidden: bool = False) -> str:
     """Tint for a country path. Hidden countries get red; visible ones lerp
-    surface-2 toward accent by the CONTACTED RATIO (contacted / total profs).
-    Empty string = base fill (no data or 0% contacted)."""
+    surface-2 toward the Academiq sage-teal accent by contacted ratio."""
     if hidden:
-        # muted red, flat regardless of count (dark-theme red-500 family)
+        # muted red, flat regardless of count
         return "rgb(127 45 55)"
     if prof_count <= 0:
         return ""
     t = min(1.0, contacted / prof_count) ** 0.5  # sqrt curve: small ratios still visible
     if t <= 0:
         return ""
-    # mix rgb(var(--c-surface-2)) toward rgb(var(--c-accent)) in sRGB channel space
-    base = (26, 30, 39)      # dark theme surface-2
-    accent = (96, 165, 250)  # dark theme accent
+    base = (33, 40, 43)       # dark theme surface-2
+    accent = (126, 199, 184)  # Academiq dark theme sage-teal accent
     mix = tuple(round(b + (a - b) * t) for b, a in zip(base, accent))
     return f"rgb({mix[0]} {mix[1]} {mix[2]})"
 
@@ -771,7 +950,7 @@ def map_page(request: Request):
         if s["hidden"]:
             s["href"] = None  # honor the hiding: no link while hidden
         else:
-            s["href"] = "/country/" + quote(s["country"])
+            s["href"] = "/country/" + _path_seg(s["country"])
         s["fill"] = _country_fill(s["contacted"], s["prof_count"], s["hidden"])
         if s["iso"]:
             mapped.append(s)
@@ -831,6 +1010,7 @@ def deadlines_page(request: Request):
         upcoming_only=qp.get("upcoming", "1") == "1",
         favorites_only=qp.get("favorites", "") == "1",
         limit=700,
+        include_hidden=_include_hidden(request),
     )
     options = db.retry_once_on_lock(db.get_deadline_filter_options)
     return templates.TemplateResponse(request, "deadlines.html",
@@ -869,9 +1049,12 @@ def positions_page(request: Request):
                                        "options": options, "qp": qp})
 
 
+# Single-segment path routes cannot carry literal or percent-encoded '/' in Starlette 1.11.2.
 @app.post("/position/{position_id}/application-status")
 def position_application_status(request: Request, position_id: str,
                                 application_status: str = Form(...)):
+    if application_status not in APPLICATION_STATUS_TAXONOMY:
+        raise HTTPException(status_code=400, detail="Invalid application status")
     if not db.update_position_application_status(position_id, application_status):
         raise HTTPException(status_code=404, detail="Position not found")
     row = db.get_position_by_id(position_id)
@@ -882,26 +1065,39 @@ def position_application_status(request: Request, position_id: str,
 
 # --- Shortlist ------------------------------------------------------------------
 
+_VALID_SHORTLIST_TRACKS = ("both", "phd", "masters")
+
+
+def _validated_shortlist_track(track: str | None) -> str:
+    raw = (track or "").strip()
+    if raw == "":
+        return "both"
+    if raw not in _VALID_SHORTLIST_TRACKS:
+        raise HTTPException(status_code=400, detail="Invalid track")
+    return raw
+
 
 @app.get("/shortlist", response_class=HTMLResponse)
 def shortlist_page(request: Request, track: str = "both", min_score: int = 7):
-    rows = db.retry_once_on_lock(db.get_shortlist, track=track, min_score=min_score,
+    clean_track = _validated_shortlist_track(track)
+    rows = db.retry_once_on_lock(db.get_shortlist, track=clean_track, min_score=min_score,
                                  include_hidden=_include_hidden(request))
     return templates.TemplateResponse(request, "shortlist.html",
-                                      {"rows": rows, "track": track, "min_score": min_score})
+                                      {"rows": rows, "track": clean_track, "min_score": min_score})
 
 
 @app.post("/professor/{professor_id}/mark-contacted")
 def mark_contacted(request: Request, professor_id: str,
                    track: str = Form("both"), min_score: int = Form(7)):
+    clean_track = _validated_shortlist_track(track)
     try:
         db.change_professor_status(professor_id, "contacted")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid status")
-    rows = db.retry_once_on_lock(db.get_shortlist, track=track, min_score=min_score,
+    rows = db.retry_once_on_lock(db.get_shortlist, track=clean_track, min_score=min_score,
                                  include_hidden=_include_hidden(request))
     return templates.TemplateResponse(request, "_shortlist_table.html",
-                                      {"rows": rows, "track": track, "min_score": min_score})
+                                      {"rows": rows, "track": clean_track, "min_score": min_score})
 
 
 # --- Pipeline stats --------------------------------------------------------------
@@ -1076,22 +1272,10 @@ def applications_event_delete(request: Request, app_id: str, event_id: str):
 # --- Scholarships / funding (SQLite-backed, editable) -------------------------
 
 
-_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
-
-
 def _local_only(request: Request) -> None:
-    host = request.client.host if request.client else ""
-    if host not in _LOCAL_CLIENTS:
+    raw = request.client.host if request.client else ""
+    if _normalize_client_host(raw) not in _LOCAL_CLIENTS:
         raise HTTPException(status_code=403, detail="Localhost only")
-
-
-@app.middleware("http")
-async def local_only_guard(request: Request, call_next):
-    """Enforce localhost-only access on every route, including health and home pages."""
-    host = request.client.host if request.client else ""
-    if host not in _LOCAL_CLIENTS:
-        return JSONResponse({"detail": "Localhost only"}, status_code=403)
-    return await call_next(request)
 
 
 def _safe_next(value: str, default: str) -> str:
@@ -1110,7 +1294,7 @@ def _safe_next(value: str, default: str) -> str:
 def _error_redirect(path: str, message: str):
     base, _, fragment = path.partition("#")
     sep = "&" if "?" in base else "?"
-    url = f"{base}{sep}error={quote(message)}"
+    url = f"{base}{sep}error={_path_seg(message)}"
     if fragment:
         url += f"#{fragment}"
     return RedirectResponse(url, status_code=303)
@@ -1135,8 +1319,9 @@ def _remember_submission(token: str, kind: str, record_id: str) -> None:
     if not token:
         return
     with _SUBMIT_LOCK:
-        if len(_SUBMIT_TOKENS) > 2000:
-            _SUBMIT_TOKENS.clear()
+        if len(_SUBMIT_TOKENS) >= 2000:
+            for old_key in list(_SUBMIT_TOKENS)[:1000]:
+                del _SUBMIT_TOKENS[old_key]
         _SUBMIT_TOKENS[token] = (kind, record_id)
 
 
@@ -1198,7 +1383,7 @@ def scholarships_export_action(request: Request):
         manifest = scholarships_export.export_all(db.db_path(), out)
     except Exception:
         return _error_redirect("/scholarships", "Export failed. Check that the export folder is writable.")
-    return RedirectResponse(f"/scholarships?exported={quote(Path(manifest['out_dir']).name)}", status_code=303)
+    return RedirectResponse(f"/scholarships?exported={_path_seg(Path(manifest['out_dir']).name)}", status_code=303)
 
 
 @app.get("/scholarships/new", response_class=HTMLResponse)
@@ -1219,7 +1404,7 @@ async def scholarship_create(request: Request):
     token = sdb._s(form.get("submission_token"))
     prior = _prior_submission(token)
     if prior and prior[0] == "scholarship":
-        return RedirectResponse(f"/scholarships/{quote(prior[1])}?saved=1", status_code=303)
+        return RedirectResponse(f"/scholarships/{_path_seg(prior[1])}?saved=1", status_code=303)
     try:
         sid = sdb.create_scholarship(data)
     except sdb.ValidationError as exc:
@@ -1228,7 +1413,7 @@ async def scholarship_create(request: Request):
             "submission_token": token or _new_submission_token(),
         }, status_code=400)
     _remember_submission(token, "scholarship", sid)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1", status_code=303)
 
 
 @app.get("/scholarships/{scholarship_id}", response_class=HTMLResponse)
@@ -1254,7 +1439,7 @@ async def scholarship_update(request: Request, scholarship_id: str):
         if ctx is None:
             raise HTTPException(status_code=404, detail="Scholarship not found")
         return templates.TemplateResponse(request, "scholarship_detail.html", ctx, status_code=400)
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/archive")
@@ -1275,8 +1460,8 @@ async def scholarship_funding_add(request: Request, scholarship_id: str):
     try:
         sdb.add_funding(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#funding", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#funding", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#funding", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#funding", status_code=303)
 
 
 @app.post("/funding/{funding_id}/update")
@@ -1291,8 +1476,8 @@ async def funding_update(request: Request, funding_id: int):
     try:
         sdb.update_funding(funding_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#funding", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#funding", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#funding", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#funding", status_code=303)
 
 
 @app.post("/funding/{funding_id}/delete")
@@ -1302,7 +1487,7 @@ def funding_delete(request: Request, funding_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Funding component not found")
     sdb.delete_funding(funding_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#funding", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#funding", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/deadlines/add")
@@ -1315,8 +1500,8 @@ async def scholarship_deadline_add(request: Request, scholarship_id: str):
     try:
         sdb.add_deadline(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#deadlines", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/deadlines/{deadline_id}/update")
@@ -1330,10 +1515,12 @@ async def scholarship_deadline_update(request: Request, deadline_id: int):
         "deadline_type", "deadline_date", "deadline_time", "deadline_timezone",
         "cycle_label", "description", "source_url", "deadline_date_confidence")}
     try:
-        sdb.update_deadline(deadline_id, data, scholarship_id=sid)
+        updated = sdb.update_deadline(deadline_id, data, scholarship_id=sid)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Scholarship deadline not found")
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/deadlines/{deadline_id}/delete")
@@ -1343,10 +1530,12 @@ def scholarship_deadline_delete(request: Request, deadline_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Scholarship deadline not found")
     try:
-        sdb.delete_deadline(deadline_id)
+        deleted = sdb.delete_deadline(deadline_id)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#deadlines", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#deadlines", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#deadlines", str(exc))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Scholarship deadline not found")
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#deadlines", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/documents/add")
@@ -1357,8 +1546,8 @@ async def scholarship_document_add(request: Request, scholarship_id: str):
     try:
         sdb.add_document(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#documents", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#documents", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#documents", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/toggle")
@@ -1368,7 +1557,7 @@ def scholarship_document_toggle(request: Request, doc_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Document not found")
     sdb.toggle_document(doc_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/update")
@@ -1382,8 +1571,8 @@ async def scholarship_document_update(request: Request, doc_id: int):
     try:
         sdb.update_document(doc_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(sid)}#documents", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(sid)}#documents", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/documents/{doc_id}/delete")
@@ -1393,7 +1582,7 @@ def scholarship_document_delete(request: Request, doc_id: int):
     if not sid:
         raise HTTPException(status_code=404, detail="Document not found")
     sdb.delete_document(doc_id)
-    return RedirectResponse(f"/scholarships/{quote(sid)}?saved=1#documents", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(sid)}?saved=1#documents", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/add")
@@ -1407,8 +1596,8 @@ async def scholarship_professor_add(request: Request, scholarship_id: str):
     try:
         sdb.add_scholarship_professor(scholarship_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#professors", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#professors", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/{professor_id}/update")
@@ -1421,15 +1610,15 @@ async def scholarship_professor_update(request: Request, scholarship_id: str, pr
     try:
         sdb.update_scholarship_professor(scholarship_id, professor_id, data)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/scholarships/{quote(scholarship_id)}#professors", str(exc))
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+        return _error_redirect(f"/scholarships/{_path_seg(scholarship_id)}#professors", str(exc))
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.post("/scholarships/{scholarship_id}/professors/{professor_id}/remove")
 def scholarship_professor_remove(request: Request, scholarship_id: str, professor_id: str):
     _local_only(request)
     sdb.remove_scholarship_professor(scholarship_id, professor_id)
-    return RedirectResponse(f"/scholarships/{quote(scholarship_id)}?saved=1#professors", status_code=303)
+    return RedirectResponse(f"/scholarships/{_path_seg(scholarship_id)}?saved=1#professors", status_code=303)
 
 
 @app.get("/scholarship-links", response_class=HTMLResponse)
@@ -1487,7 +1676,7 @@ async def internship_create(request: Request):
     token = sdb._s(form.get("submission_token"))
     prior = _prior_submission(token)
     if prior and prior[0] == "internship":
-        return RedirectResponse(f"/internships/{quote(prior[1])}?saved=1", status_code=303)
+        return RedirectResponse(f"/internships/{_path_seg(prior[1])}?saved=1", status_code=303)
     try:
         iid = sdb.create_internship(data)
     except sdb.ValidationError as exc:
@@ -1496,7 +1685,7 @@ async def internship_create(request: Request):
             "submission_token": token or _new_submission_token(),
         }, status_code=400)
     _remember_submission(token, "internship", iid)
-    return RedirectResponse(f"/internships/{quote(iid)}?saved=1", status_code=303)
+    return RedirectResponse(f"/internships/{_path_seg(iid)}?saved=1", status_code=303)
 
 
 @app.get("/internships/{internship_id}", response_class=HTMLResponse)
@@ -1523,8 +1712,8 @@ async def internship_update(request: Request, internship_id: str):
     try:
         sdb.update_internship(internship_id, data, expected_version=token_version)
     except sdb.ValidationError as exc:
-        return _error_redirect(f"/internships/{quote(internship_id)}", str(exc))
-    return RedirectResponse(f"/internships/{quote(internship_id)}?saved=1", status_code=303)
+        return _error_redirect(f"/internships/{_path_seg(internship_id)}", str(exc))
+    return RedirectResponse(f"/internships/{_path_seg(internship_id)}?saved=1", status_code=303)
 
 
 @app.post("/internships/{internship_id}/archive")
@@ -1597,6 +1786,7 @@ def discovery_queue_page(request: Request):
         "track_labels": dstore.DEGREE_TRACK_LABELS,
         "opportunity_labels": {"active": "Active (excl. expired)", **dstore.OPPORTUNITY_STATUS_LABELS},
         "error": qp.get("error", ""),
+        "ran": qp.get("ran", ""),
     })
 
 
@@ -1620,24 +1810,30 @@ def discovery_candidate_page(request: Request, candidate_id: int):
 
 
 @app.post("/discovery/candidate/{candidate_id}/action")
-def discovery_candidate_action(request: Request, candidate_id: int,
-                               action: str = Form(...), note: str = Form(""),
-                               merge_target: str = Form(""), duplicate_of: str = Form(""),
-                               name: str = Form(""), summary: str = Form(""),
-                               organization: str = Form(""), university: str = Form(""),
-                               country: str = Form(""), url: str = Form(""),
-                               notes: str = Form(""), degree_track: str = Form("")):
+async def discovery_candidate_action(request: Request, candidate_id: int):
     _local_only(request)
+    form = await request.form()
+    action = str(form.get("action") or "")
+    note = str(form.get("note") or "")
+    merge_target = str(form.get("merge_target") or "")
+    duplicate_of = str(form.get("duplicate_of") or "")
     if action == "recheck":
         res = dservice.recheck_candidate(db.db_path(), candidate_id)
         res = res.get("action") or res
     elif action == "edit":
-        edits = {k: v for k, v in {"name": name, "summary": summary, "organization": organization,
-                                    "university": university, "country": country, "url": url,
-                                    "notes": notes, "degree_track": degree_track}.items() if v != ""}
+        editable = ("name", "summary", "organization", "university", "country", "url", "notes", "degree_track")
+        edits = {k: str(form[k]) for k in editable if k in form}
+        if "name" in edits and not edits["name"].strip():
+            return _error_redirect(f"/discovery/candidate/{candidate_id}", "Name cannot be empty.")
         res = dstore.review_action(db.db_path(), candidate_id, "edit", edits=edits)
     else:
-        dup = int(duplicate_of) if duplicate_of.strip().isdigit() else None
+        dup_raw = duplicate_of.strip()
+        if dup_raw:
+            if not (dup_raw.isascii() and dup_raw.isdigit() and int(dup_raw) > 0):
+                return _error_redirect(f"/discovery/candidate/{candidate_id}", "duplicate_of must be a positive candidate ID.")
+            dup = int(dup_raw)
+        else:
+            dup = None
         res = dstore.review_action(db.db_path(), candidate_id, action, note=note,
                                    reviewer="dashboard", merge_target=merge_target or None, duplicate_of=dup)
     if not res.get("ok"):
@@ -1649,7 +1845,7 @@ def discovery_candidate_action(request: Request, candidate_id: int,
 def discovery_queue_bulk_action(request: Request, action: str = Form(...), note: str = Form(""),
                                candidate_ids: list[str] = Form(default=[])):
     _local_only(request)
-    ids = [int(x) for x in candidate_ids if str(x).strip().isdigit()]
+    ids = [int(x) for x in candidate_ids if str(x).strip().isascii() and str(x).strip().isdigit()]
     if not ids:
         return _error_redirect("/discovery/queue", "No candidates selected.")
     if action not in ("approve", "reject", "defer"):
@@ -1664,7 +1860,7 @@ def discovery_queue_bulk_action(request: Request, action: str = Form(...), note:
     if not res.get("ok"):
         detail = "; ".join(res.get("errors") or ["Bulk action failed"])
         return _error_redirect("/discovery/queue", f"{summary} ({detail})")
-    return RedirectResponse(f"/discovery/queue?ran={quote(summary)}", status_code=303)
+    return RedirectResponse(f"/discovery/queue?ran={_path_seg(summary)}", status_code=303)
 
 
 @app.get("/discovery/sources", response_class=HTMLResponse)
@@ -1706,27 +1902,32 @@ async def discovery_source_add(request: Request):
     _local_only(request)
     form = await request.form()
     entity_types = [str(v).strip() for v in form.getlist("entity_types") if str(v).strip()]
-    conn = _discovery_conn()
-    try:
-        ok, msg = dstore.add_custom_source(
-            conn,
-            source_id=str(form.get("source_id") or ""),
-            organization=str(form.get("organization") or ""),
-            urls=str(form.get("urls") or ""),
-            connector=str(form.get("connector") or "official_page").strip(),
-            entity_types=entity_types,
-            allowed_hosts=str(form.get("allowed_hosts") or ""),
-            schedule_days=str(form.get("schedule_days") or "7"),
-            country_hint=str(form.get("country_hint") or ""),
-            keywords=str(form.get("keywords") or ""),
-            official=1 if str(form.get("official") or "0").strip() == "1" else 0,
-            enabled=1 if str(form.get("enabled") or "0").strip() == "1" else 0,
-        )
-    finally:
-        conn.close()
+    import anyio
+
+    def _add_sync():
+        conn = _discovery_conn()
+        try:
+            return dstore.add_custom_source(
+                conn,
+                source_id=str(form.get("source_id") or ""),
+                organization=str(form.get("organization") or ""),
+                urls=str(form.get("urls") or ""),
+                connector=str(form.get("connector") or "official_page").strip(),
+                entity_types=entity_types,
+                allowed_hosts=str(form.get("allowed_hosts") or ""),
+                schedule_days=str(form.get("schedule_days") or "7"),
+                country_hint=str(form.get("country_hint") or ""),
+                keywords=str(form.get("keywords") or ""),
+                official=1 if str(form.get("official") or "0").strip() == "1" else 0,
+                enabled=1 if str(form.get("enabled") or "0").strip() == "1" else 0,
+            )
+        finally:
+            conn.close()
+
+    ok, msg = await anyio.to_thread.run_sync(_add_sync)
     if not ok:
         return _error_redirect("/discovery/sources", msg)
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/delete")
@@ -1739,7 +1940,7 @@ def discovery_source_delete(request: Request, source_id: str):
         conn.close()
     if not ok:
         return _error_redirect("/discovery/sources", msg)
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/update")
@@ -1757,25 +1958,31 @@ async def discovery_source_update(request: Request, source_id: str):
         days = float(schedule_days) if schedule_days.strip() else None
     except ValueError:
         return _error_redirect("/discovery/sources", "Schedule days must be a number.")
-    conn = _discovery_conn()
+    import anyio
+
+    def _update_sync():
+        conn = _discovery_conn()
+        try:
+            return dstore.update_source(
+                conn,
+                source_id,
+                enabled=enabled.strip() == "1",
+                schedule_days=days,
+                default_query=default_query,
+                allowed_hosts=allowed_hosts,
+                urls=urls,
+                keywords=keywords,
+                country_hint=country_hint,
+            )
+        finally:
+            conn.close()
+
     try:
-        ok = dstore.update_source(
-            conn,
-            source_id,
-            enabled=enabled.strip() == "1",
-            schedule_days=days,
-            default_query=default_query,
-            allowed_hosts=allowed_hosts,
-            urls=urls,
-            keywords=keywords,
-            country_hint=country_hint,
-        )
+        ok = await anyio.to_thread.run_sync(_update_sync)
     except ValueError as exc:
         return _error_redirect("/discovery/sources", f"Invalid source settings: {exc}")
     except dstore.dhttp.HttpError as exc:
         return _error_redirect("/discovery/sources", f"Invalid source URL or allowed_hosts: {exc.body}")
-    finally:
-        conn.close()
     if not ok:
         raise HTTPException(status_code=404, detail="Source not found")
     return RedirectResponse("/discovery/sources?ran=saved", status_code=303)
@@ -1803,7 +2010,7 @@ def _run_discovery_redirect(source_id: str, query: str, limit: str, track: str) 
             msg = f"{source_id}: {st.get('candidates', 0)} candidates (new {st.get('inserted', 0)}, flagged {st.get('flagged', 0)}, track={st.get('track_filter', 'both')})"
         else:
             msg = f"{source_id} {r['status']}: {r.get('error', '')}"
-    return RedirectResponse(f"/discovery/sources?ran={quote(msg)}", status_code=303)
+    return RedirectResponse(f"/discovery/sources?ran={_path_seg(msg)}", status_code=303)
 
 
 @app.post("/discovery/sources/{source_id}/run")

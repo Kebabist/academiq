@@ -6,9 +6,9 @@
 {% block content %}
 <form method="get" action="/search" class="mb-6">
  <h1 class="text-xl sm:text-2xl font-bold tracking-tight">Search</h1>
- <p class="text-sm text-muted mt-0.5">{% if q %}{{ n }} result(s) for &ldquo;{{ q }}&rdquo;{% else %}Across professors, universities, deadlines and positions{% endif %}</p>
+ <p class="text-sm text-muted mt-0.5">{% if q %}{{ n }} result(s) for &ldquo;{{ q }}&rdquo;{% else %}Across professors, universities, scholarships, deadlines and positions{% endif %}</p>
  <div class="flex gap-2 mt-4 max-w-xl">
- <input type="search" name="q" value="{{ q }}" autofocus autocomplete="off"
+ <input type="search" name="q" aria-label="Search query" value="{{ q }}" autofocus autocomplete="off"
  placeholder="Type at least 2 characters&hellip;"
  class="flex-1 h-10 px-3 rounded-lg bg-surface border border-line text-sm placeholder-muted
  focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent">
@@ -24,7 +24,7 @@
  <ul class="divide-y divide-line -m-4">
  {% for p in results.professors[:10] %}
  <li class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-surface2/50">
- <a href="/professor/{{ p.id }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
+ <a href="/professor/{{ p.id|path_seg }}" class="font-medium hover:text-accent">{{ p.professor }}</a>
  <div class="flex items-center gap-2 text-xs text-muted">
  <span>{{ p.university }}</span>{{ status_badge(p.status) }}{{ score_chip(p.final_score_phd) }}
  </div>
@@ -39,7 +39,7 @@
  <ul class="divide-y divide-line -m-4">
  {% for u in results.universities[:8] %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface2/50">
- <a href="/university/{{ u.university|lower|urlencode }}" class="font-medium hover:text-accent">{{ u.university }}</a>
+ <a href="/university/{{ u.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ u.university }}</a>
  <span class="text-xs text-muted">{{ u.track|track_label if u.track else '' }} {{ '· funding: '~u.funding_confidence if u.funding_confidence }}</span>
  </li>
  {% endfor %}
@@ -54,7 +54,7 @@
  {% set dd = d.deadline_date|days_until %}
  <li class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface2/50">
  <div>
- <a href="/university/{{ d.university|lower|urlencode }}" class="font-medium hover:text-accent">{{ d.university }}</a>
+ {% if d.university %}<a href="/university/{{ d.university|lower|path_seg }}" class="font-medium hover:text-accent">{{ d.university }}</a>{% else %}<span class="font-medium">-</span>{% endif %}
  <span class="text-xs text-muted ml-2">{{ d.track }} &middot; {{ d.deadline_type or 'deadline' }}</span>
  </div>
  <span class="text-xs text-muted tabular-nums whitespace-nowrap">{{ d.deadline_date }}{% if dd is not none and dd >= 0 %} ({{ dd }}d){% endif %}</span>
@@ -74,6 +74,22 @@
  <span class="text-xs text-muted">{{ pos.institution }}</span>
  </div>
  <div class="flex items-center gap-2">{{ rec_badge(pos.recommendation) }}{{ score_chip(pos.score) }}</div>
+ </li>
+ {% endfor %}
+ </ul>
+ {% endcall %}
+ {% endif %}
+
+ {% if results.scholarships %}
+ {% call card("Scholarships", results.scholarships|length) %}
+ <ul class="divide-y divide-line -m-4">
+ {% for sch in results.scholarships[:8] %}
+ <li class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-surface2/50">
+ <div class="min-w-0">
+ <a href="/scholarships/{{ sch.id|path_seg }}" class="font-medium hover:text-accent truncate block">{{ sch.name }}</a>
+ <span class="text-xs text-muted">{{ sch.university or sch.country or '' }}</span>
+ </div>
+ <span class="pd-badge pd-badge-neutral text-xs">{{ sch.funding_level or 'unknown' }}</span>
  </li>
  {% endfor %}
  </ul>

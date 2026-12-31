@@ -1,5 +1,5 @@
 {% set sel = 'h-8 pl-2 pr-7 rounded-lg bg-surface border text-xs focus:outline-none focus:ring-2 focus:ring-accent/40 appearance-none' %}
-<form method="post" action="/university/{{ u.normalized_name|urlencode }}/tier"
+<form method="post" action="/university/{{ u.normalized_name|path_seg }}/tier"
  class="inline-flex items-center gap-1.5">
  {% set cur = uni_tier or '' %}
  <select name="tier" aria-label="University tier" onchange="this.form.submit()"

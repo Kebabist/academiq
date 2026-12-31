@@ -2,15 +2,51 @@
 from __future__ import annotations
 
 import csv
+import errno
+import hashlib
 import json
+import logging
+import math
+import os
+import re
+import secrets
+import shutil
 import sqlite3
+import stat
+import tempfile
+import threading
+import time
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows uses msvcrt
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX uses fcntl
+    msvcrt = None  # type: ignore[assignment]
+
 SNAPSHOT_FLAG = "generated_snapshot_from_sqlite"
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_LOG = logging.getLogger(__name__)
+_EXPORT_LOCKS_GUARD = threading.Lock()
+_EXPORT_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+_DEFAULT_LOCK_TIMEOUT_S = 15.0
+
+
+def _xml_clean(text: str) -> str:
+    return _XML_CTRL_RE.sub("", text)
+
+
+def _md_cell(value: Any) -> str:
+    return _xml_clean(str("" if value is None else value)).replace("|", "/").replace("\r", " ").replace("\n", " ")
 
 
 def _now() -> str:
@@ -18,7 +54,10 @@ def _now() -> str:
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    p = Path(db_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Database not found: {p}")
+    conn = sqlite3.connect(str(p), timeout=15.0)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -27,6 +66,7 @@ def gather(db_path: str | Path, generated_at: str | None = None) -> dict[str, An
     generated_at = generated_at or _now()
     conn = _connect(db_path)
     try:
+        conn.execute("BEGIN")
         scholarships = [dict(r) for r in conn.execute("SELECT * FROM scholarships ORDER BY id").fetchall()]
         funding = [dict(r) for r in conn.execute("SELECT * FROM scholarship_funding ORDER BY scholarship_id, id").fetchall()]
         deadlines = [dict(r) for r in conn.execute(
@@ -44,6 +84,7 @@ def gather(db_path: str | Path, generated_at: str | None = None) -> dict[str, An
         history = [dict(r) for r in conn.execute("SELECT * FROM funding_history ORDER BY id").fetchall()]
         imports = [dict(r) for r in conn.execute(
             "SELECT id, started_at, finished_at, source_dir, stats_json FROM funding_imports ORDER BY id").fetchall()]
+        conn.commit()
     finally:
         conn.close()
 
@@ -244,7 +285,7 @@ def _col_letter(n: int) -> str:
 def _cell(ref: str, value: Any, style: int) -> str:
     if value is None:
         value = ""
-    text = str(value)
+    text = _xml_clean(str(value))
     return f'<c r="{ref}" s="{style}" t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
 
 
@@ -300,22 +341,28 @@ def write_xlsx(data: dict[str, Any], path: Path) -> None:
     names = {s["id"]: s.get("name", "") for s in data["scholarships"]}
     sheets: list[tuple[str, list[str], list[list[Any]], list[int]]] = []
 
-    sch_headers = ["id", "name", "university", "country", "programme", "degree_level",
-                   "funding_category", "funding_level", "funding_summary",
-                   "eligibility_status", "verification_status", "application_status",
-                   "application_cycle", "opens_date", "next_cycle", "research_fit",
-                   "official_url", "scholarship_url", "application_portal", "notes",
-                   "blockers", "readiness", "transcript_status", "source_url",
-                   "source_file", "access_date", "last_verified_date", "archived",
-                   "generated_at"]
+    sch_headers = [
+        "id", "name", "university", "country", "faculty", "programme", "degree_level",
+        "administrator", "description", "official_url", "programme_url",
+        "application_portal", "scholarship_url", "funding_category", "funding_level",
+        "funding_summary", "eligibility_status", "eligibility_notes",
+        "verification_status", "application_status", "application_cycle",
+        "opens_date", "next_cycle", "programme_start", "research_fit",
+        "gpa_requirement", "english_requirement", "other_requirements",
+        "application_fee", "costs_candidate_pays", "notes", "blockers",
+        "supervisor_steps", "supervisor_research_areas", "readiness",
+        "transcript_status", "source_file", "source_id", "source_url",
+        "source_evidence", "access_date", "last_verified_date", "priority_rank",
+        "evidence_confidence", "archived", "created_at", "updated_at",
+        "generated_at",
+    ]
     rows = []
     for s in data["scholarships"]:
         row = []
         for h in sch_headers:
             row.append(gen if h == "generated_at" else s.get(h))
         rows.append(row)
-    sheets.append(("Scholarships", sch_headers, rows,
-                   [10, 42, 32, 22, 40, 10, 18, 12, 46, 12, 14, 12, 24, 12, 26, 46, 40, 40, 40, 40, 40, 40, 14, 40, 32, 12, 12, 9, 20]))
+    sheets.append(("Scholarships", sch_headers, rows, [22] * len(sch_headers)))
 
     headers = ["id", "scholarship_id", "scholarship_name", "component_type", "description",
                "amount_text", "amount_value", "currency", "frequency", "conditions",
@@ -378,6 +425,14 @@ def write_xlsx(data: dict[str, Any], path: Path) -> None:
         rows.append([gen if h == "generated_at" else it.get(h) for h in int_headers])
     sheets.append(("Internships", int_headers, rows,
                    [8, 30, 36, 14, 26, 16, 11, 9, 36, 10, 12, 11, 40, 24, 20, 46, 36, 12, 12, 12, 30, 12, 9, 16, 40, 11, 14, 46, 30, 40, 12, 9, 20]))
+
+    hist_headers = ["id", "entity_type", "entity_id", "action", "field_name", "old_value", "new_value", "summary", "changed_by", "changed_at"]
+    hist_rows = [[h.get(k) for k in hist_headers] for h in data.get("history", [])]
+    sheets.append(("History", hist_headers, hist_rows, [8, 14, 14, 16, 20, 30, 30, 40, 16, 22]))
+
+    imp_headers = ["id", "started_at", "finished_at", "source_dir", "stats_json"]
+    imp_rows = [[im.get(k) for k in imp_headers] for im in data.get("imports", [])]
+    sheets.append(("Imports", imp_headers, imp_rows, [8, 22, 22, 40, 60]))
 
     meta_rows = [
         ["generated_at", gen],
@@ -442,13 +497,17 @@ def write_markdowns(data: dict[str, Any], out: Path) -> dict[str, str]:
     lines += ["", "## Scholarships", "",
               "| ID | Name | University | Country | Verification | Status | Funding | Next deadline | Docs | Professors |",
               "|---|---|---|---|---|---|---|---|---|---|"]
+    today_str = gen[:10]
     for s in data["scholarships"]:
-        next_dl = min((d["deadline_date"] for d in s["deadlines"] if d.get("deadline_date")), default="—")
+        next_dl = min(
+            (d["deadline_date"] for d in s["deadlines"] if d.get("deadline_date") and str(d["deadline_date"]) >= today_str),
+            default="-",
+        )
         docs_done = sum(1 for d in s["documents"] if d.get("completed"))
         lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {}/{} | {} |".format(
-            s["id"], (s.get("name") or "").replace("|", "/"), (s.get("university") or "").replace("|", "/"),
-            s.get("country") or "", s.get("verification_status") or "", s.get("application_status") or "",
-            s.get("funding_level") or "", next_dl, docs_done, len(s["documents"]), len(s["professors"])))
+            _md_cell(s["id"]), _md_cell(s.get("name")), _md_cell(s.get("university")),
+            _md_cell(s.get("country")), _md_cell(s.get("verification_status")), _md_cell(s.get("application_status")),
+            _md_cell(s.get("funding_level")), _md_cell(next_dl), docs_done, len(s["documents"]), len(s["professors"])))
     path = out / "funding_database_report.md"
     path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     files["funding_report_md"] = str(path)
@@ -463,9 +522,9 @@ def write_markdowns(data: dict[str, Any], out: Path) -> dict[str, str]:
     all_dl.sort(key=lambda x: (x[0].get("deadline_date") or "9999", x[0].get("deadline_time") or ""))
     for d, s in all_dl:
         lines.append("| {} | {} | {} | {} {} | {} | {} | {} |".format(
-            d.get("deadline_date") or "", d.get("deadline_time") or "", d.get("deadline_timezone") or "",
-            s["id"], (s.get("name") or "").replace("|", "/"), d.get("deadline_type") or "",
-            d.get("deadline_date_confidence") or "", (d.get("description") or "").replace("|", "/").replace("\n", " ")))
+            _md_cell(d.get("deadline_date")), _md_cell(d.get("deadline_time")), _md_cell(d.get("deadline_timezone")),
+            _md_cell(s["id"]), _md_cell(s.get("name")), _md_cell(d.get("deadline_type")),
+            _md_cell(d.get("deadline_date_confidence")), _md_cell(d.get("description"))))
     path = out / "deadlines_report.md"
     path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     files["deadlines_md"] = str(path)
@@ -522,35 +581,258 @@ def write_markdowns(data: dict[str, Any], out: Path) -> dict[str, str]:
     return files
 
 
-def export_all(db_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
+def _is_lock_contention(exc: OSError) -> bool:
+    if isinstance(exc, BlockingIOError):
+        return True
+    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK):
+        return True
+    return getattr(exc, "winerror", None) in (32, 33)
+
+
+def _open_lockfile(digest: str) -> int:
+    """Open a per-target lockfile safely, refusing symlinks and foreign owners."""
+    base = Path(tempfile.gettempdir())
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        lock_dir = base / f"academiq-export-locks-{uid}"
+        lock_dir.mkdir(mode=0o700, exist_ok=True)
+        dst_st = os.lstat(lock_dir)
+        if not stat.S_ISDIR(dst_st.st_mode) or dst_st.st_uid != uid:
+            raise PermissionError(f"Unsafe export lock directory: {lock_dir}")
+    else:
+        lock_dir = base
+    lock_path = lock_dir / f"academiq-export-{digest}.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(lock_path), flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"Export lock path is not a regular file: {lock_path}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise PermissionError(f"Export lock file is not owned by current user: {lock_path}")
+        if st.st_size == 0:
+            os.write(fd, b"0")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+@contextmanager
+def _export_target_lock(target_key: str, timeout: float = _DEFAULT_LOCK_TIMEOUT_S):
+    """Serialize concurrent exports targeting the same canonical directory.
+
+    Combines a bounded reference-counted in-process lock with a cross-process
+    OS advisory lock file placed in a private per-user temp directory (POSIX)
+    or system temp directory (Windows) so the export parent folder stays clean
+    and crashed processes release automatically.
+    """
+    if not math.isfinite(timeout) or timeout < 0:
+        raise ValueError("lock_timeout must be a finite non-negative number")
+    norm_key = os.path.normcase(target_key)
+    deadline = time.monotonic() + timeout
+    with _EXPORT_LOCKS_GUARD:
+        entry = _EXPORT_LOCKS.get(norm_key)
+        if entry is None:
+            tlock = threading.Lock()
+            _EXPORT_LOCKS[norm_key] = (tlock, 1)
+        else:
+            tlock, count = entry
+            _EXPORT_LOCKS[norm_key] = (tlock, count + 1)
+    acquired_thread = False
+    fd: int | None = None
+    try:
+        remaining = max(0.0, deadline - time.monotonic())
+        acquired_thread = tlock.acquire(timeout=remaining)
+        if not acquired_thread:
+            raise TimeoutError(f"Timed out waiting for export lock on {target_key}")
+
+        digest = hashlib.sha256(norm_key.encode("utf-8")).hexdigest()[:24]
+        fd = _open_lockfile(digest)
+        while True:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                elif msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as exc:
+                if not _is_lock_contention(exc):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for cross-process export lock on {target_key}") from exc
+                time.sleep(0.05)
+        yield
+    finally:
+        if fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if acquired_thread:
+            tlock.release()
+        with _EXPORT_LOCKS_GUARD:
+            cur = _EXPORT_LOCKS.get(norm_key)
+            if cur is not None:
+                lock_obj, count = cur
+                if count <= 1:
+                    _EXPORT_LOCKS.pop(norm_key, None)
+                else:
+                    _EXPORT_LOCKS[norm_key] = (lock_obj, count - 1)
+
+
+def _validate_and_resolve_target(out: Path) -> tuple[Path, Path]:
+    """Validate target path type and return (target_dir, stage_parent).
+
+    Refuses regular files, dangling symlinks, and symlinks to non-directories.
+    For symlinks pointing to an existing directory, stages beside the resolved
+    target directory to stay on the same filesystem and avoid EXDEV failures.
+    """
+    if out.is_symlink():
+        if not out.exists():
+            raise FileExistsError(f"Export target is a dangling symlink: {out}")
+        if not out.is_dir():
+            raise NotADirectoryError(f"Export target is not a directory: {out}")
+        resolved = out.resolve()
+        return resolved, resolved.parent
+    if out.exists() and not out.is_dir():
+        raise NotADirectoryError(f"Export target is not a directory: {out}")
+    resolved = out.resolve(strict=False)
+    parent = resolved.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    parent_resolved = parent.resolve()
+    return parent_resolved / resolved.name, parent_resolved
+
+
+def export_all(db_path: str | Path, out_dir: str | Path, *, lock_timeout: float = _DEFAULT_LOCK_TIMEOUT_S) -> dict[str, Any]:
+    """Export funding data from SQLite to ``out_dir``.
+
+    Concurrency & atomicity contract:
+    - Calls targeting the same canonical directory are serialized via a bounded
+      in-process lock and an OS advisory file lock (default timeout 15s).
+    - New target directories are committed via a same-filesystem directory rename.
+    - Existing target directories are updated under the target lock via per-file
+      backup-and-replace with ``export_manifest.json`` written last and full
+      rollback attempted on failure; this is NOT crash-atomic across a sudden
+      OS power loss mid-loop.
+    - On ``BaseException`` (e.g. SIGINT) or incomplete rollback, the backup
+      directory is preserved and (for rollback errors) logged and named in the
+      raised ``OSError``.
+    """
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    if not math.isfinite(lock_timeout) or lock_timeout < 0:
+        raise ValueError("lock_timeout must be a finite non-negative number")
+    for _ in range(3):
+        target_dir, stage_parent = _validate_and_resolve_target(out)
+        target_key = os.path.normcase(str(target_dir.resolve(strict=False)))
+        with _export_target_lock(target_key, timeout=lock_timeout):
+            rechecked_dir, stage_parent = _validate_and_resolve_target(out)
+            rechecked_key = os.path.normcase(str(rechecked_dir.resolve(strict=False)))
+            if rechecked_key != target_key:
+                # Symlink retargeted while waiting for lock; retry against new target.
+                continue
+            target_dir = rechecked_dir
+            return _export_all_locked(db_path, target_dir, stage_parent)
+    raise RuntimeError(f"Export target kept changing concurrently: {out}")
+
+
+def _export_all_locked(db_path: str | Path, target_dir: Path, stage_parent: Path) -> dict[str, Any]:
     data = gather(db_path)
-    files: dict[str, str] = {}
-    files.update(write_csvs(data, out))
-    files.update(write_markdowns(data, out))
+    prefix = f".{target_dir.name or 'export'}-"
+    stage_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(stage_parent)))
+    try:
+        staged_files: dict[str, str] = {}
+        staged_files.update(write_csvs(data, stage_dir))
+        staged_files.update(write_markdowns(data, stage_dir))
 
-    json_path = out / "funding_database.json"
-    json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    files["json"] = str(json_path)
+        json_path = stage_dir / "funding_database.json"
+        json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        staged_files["json"] = str(json_path)
 
-    xlsx_path = out / "funding_database.xlsx"
-    write_xlsx(data, xlsx_path)
-    files["xlsx"] = str(xlsx_path)
+        xlsx_path = stage_dir / "funding_database.xlsx"
+        write_xlsx(data, xlsx_path)
+        staged_files["xlsx"] = str(xlsx_path)
 
-    manifest = {
-        "generated_at": data["metadata"]["generated_at"],
-        "snapshot": SNAPSHOT_FLAG,
-        "source_database": data["metadata"]["source_database"],
-        "out_dir": str(out.resolve()),
-        "files": files,
-        "counts": data["metadata"]["counts"],
-    }
-    (out / "export_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    files["manifest"] = str(out / "export_manifest.json")
-    return manifest
+        out_resolved = target_dir.resolve(strict=False)
+        final_files = {key: str(target_dir / Path(sp).name) for key, sp in staged_files.items()}
+        final_files["manifest"] = str(target_dir / "export_manifest.json")
+        manifest = {
+            "generated_at": data["metadata"]["generated_at"],
+            "snapshot": SNAPSHOT_FLAG,
+            "source_database": data["metadata"]["source_database"],
+            "out_dir": str(out_resolved),
+            "files": final_files,
+            "counts": data["metadata"]["counts"],
+        }
+        tmp_manifest = stage_dir / "export_manifest.json"
+        tmp_manifest.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf-8")
+        # Keep manifest last so a midway failure never publishes a partial manifest.
+        staged_files["manifest"] = str(tmp_manifest)
+
+        if not target_dir.exists() and not target_dir.is_symlink():
+            stage_dir.rename(target_dir)
+            return manifest
+
+        rollback_dir = Path(tempfile.mkdtemp(prefix=f"{prefix}bak-", dir=str(stage_parent)))
+        backed_up: list[tuple[Path, Path]] = []
+        created: list[Path] = []
+        rollback_errors: list[str] = []
+        clean_rollback_dir = False
+        try:
+            for sp in staged_files.values():
+                src_file = Path(sp)
+                dst_file = target_dir / src_file.name
+                if dst_file.is_dir() and not dst_file.is_symlink():
+                    raise IsADirectoryError(f"Export file path collides with directory: {dst_file}")
+                if dst_file.exists() or dst_file.is_symlink():
+                    bak_file = rollback_dir / src_file.name
+                    dst_file.replace(bak_file)
+                    backed_up.append((bak_file, dst_file))
+                else:
+                    created.append(dst_file)
+                src_file.replace(dst_file)
+            clean_rollback_dir = True
+        except Exception as exc:
+            for dst_file in created:
+                try:
+                    dst_file.unlink(missing_ok=True)
+                except OSError as rb_exc:
+                    rollback_errors.append(f"unlink {dst_file.name}: {rb_exc}")
+            for bak_file, dst_file in reversed(backed_up):
+                if bak_file.exists() or bak_file.is_symlink():
+                    try:
+                        bak_file.replace(dst_file)
+                    except OSError as rb_exc:
+                        rollback_errors.append(f"restore {dst_file.name}: {rb_exc}")
+            if rollback_errors:
+                _LOG.warning(
+                    "Export rollback incomplete; backup directory preserved at %s (%s)",
+                    rollback_dir,
+                    "; ".join(rollback_errors),
+                )
+                raise OSError(
+                    f"Export failed ({exc}) and rollback was incomplete; "
+                    f"recoverable backups preserved at {rollback_dir}"
+                ) from exc
+            clean_rollback_dir = True
+            raise
+        finally:
+            if clean_rollback_dir:
+                shutil.rmtree(rollback_dir, ignore_errors=True)
+        return manifest
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def default_export_dir(db_path: str | Path) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return Path(db_path).resolve().parent.parent / "exports" / "scholarships" / f"export_{stamp}"
+    return Path(db_path).resolve().parent.parent / "exports" / "scholarships" / f"export_{stamp}-{secrets.token_hex(4)}"

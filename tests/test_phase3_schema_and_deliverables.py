@@ -216,7 +216,7 @@ class RebuildTableHardeningTests(unittest.TestCase):
 
             # FKs from canonical schema installed
             fks = {(r[2], r[3], str(r[6]).upper()) for r in conn.execute("PRAGMA foreign_key_list(program_deadlines)")}
-            self.assertIn(("university_programs", "university_program_id", "CASCADE"), fks)
+            self.assertIn(("university_programs", "university_program_id", "SET NULL"), fks)
             self.assertIn(("scholarships", "scholarship_id", "CASCADE"), fks)
 
             # Custom index preserved
@@ -280,22 +280,21 @@ class RebuildTableHardeningTests(unittest.TestCase):
         try:
             conn.execute("PRAGMA foreign_keys=OFF")
             # Simulate legacy column with NULL where target schema requires NOT NULL (copy failure)
-            conn.execute("DROP TABLE program_deadlines")
+            conn.execute("DROP TABLE IF EXISTS scholarships")
             conn.execute("""
-                CREATE TABLE program_deadlines (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    university_program_id TEXT,
-                    deadline_type TEXT CHECK (deadline_type IS NULL OR length(deadline_type) > 0)
+                CREATE TABLE scholarships (
+                    id TEXT PRIMARY KEY,
+                    name TEXT CHECK (name IS NULL OR length(name) > 0)
                 )
             """)
-            conn.execute("INSERT INTO program_deadlines (id, university_program_id, deadline_type) VALUES (1, NULL, 'application')")
+            conn.execute("INSERT INTO scholarships (id, name) VALUES ('S1', NULL)")
             conn.commit()
             with self.assertRaises(migrations.MigrationError) as cm:
-                migrations._rebuild_table(conn, "program_deadlines")
+                migrations._rebuild_table(conn, "scholarships")
             self.assertIn("copying rows", str(cm.exception).lower())
             # Original row survives intact via savepoint rollback
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM program_deadlines").fetchone()[0], 1)
-            self.assertIsNone(conn.execute("SELECT university_program_id FROM program_deadlines").fetchone()[0])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM scholarships").fetchone()[0], 1)
+            self.assertIsNone(conn.execute("SELECT name FROM scholarships").fetchone()[0])
         finally:
             conn.close()
 
@@ -440,7 +439,7 @@ class PromotionVocabularyAlignmentTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         sid = res["candidate"]["promoted_entity_id"]
 
-        client = TestClient(dashboard_app.app)
+        client = TestClient(dashboard_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
         page = client.get(f"/scholarships/{sid}")
         self.assertEqual(page.status_code, 200)
         self.assertIn('<option value="discovery" selected>', page.text)
@@ -485,7 +484,7 @@ class PromotionVocabularyAlignmentTests(unittest.TestCase):
         self.assertTrue(res["ok"], res.get("error"))
         iid = res["candidate"]["promoted_entity_id"]
 
-        client = TestClient(dashboard_app.app)
+        client = TestClient(dashboard_app.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"})
         page = client.get(f"/internships/{iid}")
         self.assertEqual(page.status_code, 200)
         self.assertIn('<option value="unknown" selected>', page.text)

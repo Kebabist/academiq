@@ -82,7 +82,8 @@ class DiscoveryEdgeTests(unittest.TestCase):
         os.environ["ACADEMIQ_DB_PATH"] = str(self.db)
         try:
             from academiq.dashboard import app as appmod
-            client = TestClient(appmod.app, client=("127.0.0.1", 51098), follow_redirects=False,
+            client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"},
+                                client=("127.0.0.1", 51098), follow_redirects=False,
                                 raise_server_exceptions=False)
             resp = client.post("/discovery/sources/ror/update", data={"enabled": "1", "schedule_days": "abc"})
             self.assertEqual(resp.status_code, 303)
@@ -186,7 +187,8 @@ class DiscoveryEdgeTests(unittest.TestCase):
         os.environ["ACADEMIQ_DB_PATH"] = str(self.db)
         try:
             from academiq.dashboard import app as appmod
-            client = TestClient(appmod.app, client=("127.0.0.1", 51099), follow_redirects=False, raise_server_exceptions=False)
+            client = TestClient(appmod.app, base_url="http://127.0.0.1:8000", headers={"Origin": "http://127.0.0.1:8000"},
+                                client=("127.0.0.1", 51099), follow_redirects=False, raise_server_exceptions=False)
             self.assertEqual(client.get("/discovery").status_code, 200)
             self.assertEqual(client.get("/discovery/queue").status_code, 200)
             self.assertEqual(client.get("/discovery/sources").status_code, 200)

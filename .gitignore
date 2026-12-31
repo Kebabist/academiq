@@ -19,6 +19,7 @@ profile.toml
 *.gpg
 .env
 .env.*
+!.env.example
 *token*
 .config/
 backups/

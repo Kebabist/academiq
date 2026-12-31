@@ -100,12 +100,18 @@
  this.applying = true;
  try {
  const ids = Alpine.store('bulk').ids;
- await fetch('/bulk-status', { method: 'POST',
+ const r = await fetch('/bulk-status', { method: 'POST',
  headers: { 'Content-Type': 'application/json' },
  body: JSON.stringify({ ids, status: this.status }) });
+ if (!r.ok) {
+  showUiError('Bulk status update failed (HTTP ' + r.status + ').');
+  return;
+ }
  Alpine.store('bulk').clear();
  this.status = '';
  htmx.trigger(document.body, 'refresh-table');
+ } catch (err) {
+  showUiError('Network error during bulk status update.');
  } finally { this.applying = false; }
  } }"
  x-show="$store.bulk.ids.length > 0" x-transition.opacity x-cloak
@@ -142,10 +148,7 @@
  catch (e) { this.sel = []; }
  },
  async save() {
- await fetch('/settings/hidden-countries', {
- method: 'POST', headers: { 'Content-Type': 'application/json' },
- body: JSON.stringify({ countries: this.sel }) });
- location.reload();
+ await postHiddenSettings({ countries: this.sel });
  },
  }));
 
@@ -172,7 +175,7 @@
  });
  document.addEventListener('htmx:afterRequest', (event) => {
  const target = event.target;
- if (target && target.matches && target.matches('select[data-refresh-status]')) {
+ if (event.detail && !event.detail.failed && target && target.matches && target.matches('select[data-refresh-status]')) {
  htmx.trigger(document.body, 'refresh-table');
  }
  });
